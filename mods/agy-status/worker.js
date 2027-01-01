@@ -44,6 +44,96 @@ export function isWorkerApp(app) {
   return typeof app === "string" && WORKER_APP_RE.test(app.trim());
 }
 
+/** The pill's text when the task name is too long to show. */
+export const WORKER_BADGE_FALLBACK = "WORKER · reply in Firstmate";
+/** Longest task name shown inside the WORKER pill. */
+export const WORKER_BADGE_TASK_MAX = 24;
+/** Below this bar width (logical px) the bar drops hints and ages. */
+export const NARROW_BAR = 1280;
+/** Roster groups in display order: [status, label]. */
+export const ROSTER_GROUPS = [
+  ["blocked", "needs you"],
+  ["working", "working"],
+  ["done", "done"],
+  ["idle", "idle"],
+];
+
+/** An agent's task: Firstmate's `firstmate.task` terminal label, else its pane or tab name. */
+export function taskLabelFor(agent, terminals = []) {
+  const labeled = terminals.find((t) => t?.address === agent?.address)?.labels?.["firstmate.task"];
+  if (typeof labeled === "string" && labeled.trim()) return labeled.trim();
+  const named = agent?.pane_name ?? agent?.tab_name;
+  return typeof named === "string" ? named : "";
+}
+
+/** How long an agent has been in its state: "<1m", "12m", "3h", "2d"; "" without `since`. */
+export function fmtAge(since, now = Date.now()) {
+  if (typeof since !== "number" || !Number.isFinite(since)) return "";
+  const m = Math.floor((now - since) / 60000);
+  if (m < 1) return "<1m";
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
+}
+
+/** Agents grouped by status for the roster popup, empty groups left out. */
+export function groupAgents(agents = [], terminals = [], now = Date.now()) {
+  const rows = agents.map((agent) => ({
+    agent,
+    task: taskLabelFor(agent, terminals),
+    age: fmtAge(agent?.since, now),
+  }));
+  return ROSTER_GROUPS
+    .map(([status, label]) => ({ status, label, rows: rows.filter((r) => r.agent?.status === status) }))
+    .filter((g) => g.rows.length > 0);
+}
+
+/** The roster as plain text, one agent per line, for pasting into Firstmate. */
+export function rosterText(groups = []) {
+  return groups
+    .flatMap((g) => g.rows.map((r) => `${g.status}  ${r.task || "(unnamed)"}${r.age ? `  ${r.age}` : ""}`))
+    .join("\n");
+}
+
+/** What the status bar's agents segment shows: counts, the first blocked agent, the oldest working age. */
+export function summarizeAgents(agents = [], terminals = [], now = Date.now()) {
+  const needs = agents.filter((a) => a.status === "blocked");
+  const working = agents.filter((a) => a.status === "working");
+  const oldest = working.reduce(
+    (min, a) => (typeof a.since === "number" && (min === null || a.since < min) ? a.since : min),
+    null,
+  );
+  return {
+    total: agents.length,
+    needs: needs.length,
+    firstBlocked: needs[0]?.address ?? null,
+    firstBlockedTask: needs[0] ? taskLabelFor(needs[0], terminals) : null,
+    working: working.length,
+    oldestWorkingAge: fmtAge(oldest, now),
+  };
+}
+
+/** The WORKER pill names the task when it is short; otherwise it keeps the standing warning. */
+export function workerBadgeLabel(taskName, max = WORKER_BADGE_TASK_MAX) {
+  const task = typeof taskName === "string" ? taskName.trim() : "";
+  return task && task.length <= max ? `WORKER · ${task}` : WORKER_BADGE_FALLBACK;
+}
+
+/**
+ * What the status bar shows. The WORKER pill already names the task, so the branch goes;
+ * the quota countdown goes whenever a branch or the pill shows. A narrow bar (NARROW_BAR)
+ * drops the countdown, working ages and the palette hint so nothing clips.
+ */
+export function barLayout({ narrow = false, branch = null, isWorker = false } = {}) {
+  return {
+    narrow: Boolean(narrow),
+    showBranch: Boolean(branch) && !isWorker,
+    showCountdown: !branch && !isWorker && !narrow,
+    showWorkingAge: !narrow,
+    showPaletteHint: !narrow,
+  };
+}
+
 function isWorkerLabels(labels) {
   if (!labels || typeof labels !== "object") return false;
   return isWorkerId(labels["herdr.tab"]) || isWorkerId(labels["herdr.space"]);

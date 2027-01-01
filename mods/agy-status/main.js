@@ -1,8 +1,8 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, agents, panes, terminals, focused, theme, run, window, keys, exec, shared, setShared, openOverlay, props, appHome, checking } from "herdr";
+import { spaces, agents, panes, terminals, focused, theme, run, window, keys, exec, shared, setShared, openOverlay, closeOverlay, props, appHome, checking } from "herdr";
 import * as fs from "fs/promises";
-import { resolveActiveContext, detectWorkerContext } from "./worker.js";
+import { resolveActiveContext, detectWorkerContext, summarizeAgents, groupAgents, rosterText, workerBadgeLabel, barLayout, NARROW_BAR } from "./worker.js";
 
 function fmtCountdown(iso) {
   if (!iso) return "";
@@ -40,13 +40,30 @@ function withAlpha(color, alphaHex) {
   return color;
 }
 
+// The roster's dot for an agent status.
+function statusColor(t, status) {
+  if (status === "blocked") return t.blocked;
+  if (status === "working") return t.working;
+  if (status === "done") return t.done ?? t.ansi2;
+  return t.idle ?? t.dim;
+}
+
+// An element id that keeps addresses such as "wsl/t4g" to safe characters.
+function safeId(value) {
+  return String(value ?? "").replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
 export default class AgyStatus extends View {
   init(_p, cx) {
     this.loading = false;
+    this.narrow = false;
     if (props()?.popup || checking?.()) return;
     this.refresh(cx);
     cx.timer.every(120000, (cx) => this.refresh(cx));
-    cx.timer.every(30000, (cx) => cx.notify());
+    // Ages and countdowns only move once there is quota data to re-render.
+    cx.timer.every(30000, (cx) => {
+      if (shared("agy.usage")) cx.notify();
+    });
   }
 
   refresh(cx) {
@@ -54,12 +71,17 @@ export default class AgyStatus extends View {
     this.loading = true;
     cx.notify();
     cx.spawn(async (cx) => {
+      // exec rejects when agy is not installed: remember that so the pill can go.
+      let r = null;
       try {
-        const r = await exec("agy", ["-p", "/usage", "--output-format", "json"], { timeout: 25000 });
-        if (r.code === 0 && r.stdout) {
-          const line = r.stdout.trim().split("\n").find((l) => l.startsWith("{"));
-          const parsed = JSON.parse(line || r.stdout);
-          const groups = parsed?.command?.data?.groups;
+        r = await exec("agy", ["-p", "/usage", "--output-format", "json"], { timeout: 25000 });
+      } catch {}
+      const missing = r === null;
+      if (missing !== Boolean(shared("agy.missing"))) setShared("agy.missing", missing);
+      if (r) {
+        try {
+          const line = r.code === 0 && r.stdout ? r.stdout.trim().split("\n").find((l) => l.startsWith("{")) : null;
+          const groups = line ? JSON.parse(line)?.command?.data?.groups : null;
           if (Array.isArray(groups)) {
             const payload = { updated_at: Date.now(), groups };
             setShared("agy.usage", payload);
@@ -68,8 +90,8 @@ export default class AgyStatus extends View {
               await fs.writeFile(`${appHome()}/data/agy-quota.json`, JSON.stringify(payload, null, 2));
             } catch {}
           }
-        }
-      } catch {}
+        } catch {}
+      }
       this.loading = false;
       cx.notify();
     });
@@ -136,9 +158,62 @@ export default class AgyStatus extends View {
       );
   }
 
+  // One agent in the roster: status dot, task, age; a click focuses it.
+  rosterRow(t, row) {
+    const a = row.agent;
+    return h_flex().id(`roster-${safeId(a.address)}`).h(26).px(8).gap(8).items_center().rounded(6).cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(`Focus ${row.task || a.address}`)
+      .on_click((_e, _cx) => {
+        if (props()?.overlay) closeOverlay(props().overlay);
+        run("agent.focus", { terminal: a.address });
+      })
+      .child(div().size(7).rounded(4).flex_none().bg(statusColor(t, a.status)))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(row.task || a.address))
+      .child(div().flex_none().text_size(10.8).text_color(t.dim).child(row.age));
+  }
+
+  // The fleet at a glance: needs you, working, done, idle; click a row to focus it.
+  renderRoster(t, _cx) {
+    const groups = groupAgents(agents(), terminals());
+    const summary = summarizeAgents(agents(), terminals());
+    return v_flex().size_full().min_h(0).bg(t.popover).text_size(12).text_color(t.foreground)
+      .child(
+        h_flex().items_center().justify_between().px(12).pt(10).pb(6)
+          .child(
+            h_flex().gap(7).items_center()
+              .child(div().size(7).rounded(4).bg(summary.needs > 0 ? t.blocked : t.dim))
+              .child(div().font_semibold().text_size(12.5).child(`Agents · ${summary.total}`))
+          )
+          .child(div().text_size(11).text_color(t.dim).child(`${summary.needs} needs you · ${summary.working} working`))
+      )
+      .child(
+        v_flex().id("roster-list").flex_1().min_h(0).px(6).overflow_y_scrollbar()
+          .when(groups.length === 0, (el) => el.child(div().py(16).text_color(t.dim).child("No agents right now.")))
+          .children(
+            groups.flatMap((g) => [
+              div().px(8).pt(8).pb(2).text_size(10.5).font_semibold().text_color(t.muted).child(`${g.label} · ${g.rows.length}`),
+              ...g.rows.map((row) => this.rosterRow(t, row)),
+            ])
+          )
+      )
+      .child(
+        h_flex().items_center().justify_between().px(12).py(8).border_t(1).border_color(t.border)
+          .child(div().text_size(11).text_color(t.dim).child("Click an agent to focus it"))
+          .child(
+            div().id("roster-copy").px(7).py(2).rounded(5).bg(t.surface).border(1).border_color(t.border)
+              .text_size(11).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+              .on_click((_e, cx) => cx.write_to_clipboard(rosterText(groupAgents(agents(), terminals()))))
+              .child("Copy roster")
+          )
+      );
+  }
+
   render(cx) {
     const t = theme();
-    if (props()?.popup) return this.renderPopup(t, cx);
+    const p = props();
+    if (p?.popup === "roster") return this.renderRoster(t, cx);
+    if (p?.popup) return this.renderPopup(t, cx);
     const spaceList = spaces();
     const list = agents();
     const paneList = panes();
@@ -157,63 +232,97 @@ export default class AgyStatus extends View {
     const workerTooltip = workerState.taskName
       ? `Firstmate worker (${workerState.taskName}) — do not type chat replies here; reply in Firstmate`
       : "Firstmate worker pane — do not type chat replies here; reply in Firstmate";
+    const summary = summarizeAgents(list, terminalList);
+    // The WORKER pill names the task, so the branch goes; a narrow bar sheds hints.
+    const layout = barLayout({ narrow: this.narrow, branch: space?.branch, isWorker: workerState.isWorker });
+    const missing = Boolean(shared("agy.missing"));
 
-    const needs = list.filter((a) => a.status === "blocked").length;
-    const label = (icon, text) => h_flex().gap(6).items_center().flex_none().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13).flex_none()).child(text);
+    const label = (icon, text) => h_flex().gap(6).items_center().flex_none().max_w(160)
+      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(13).flex_none())
+      .child(div().min_w(0).truncate().child(text));
 
     const data = shared("agy.usage");
     const buckets = (data?.groups ?? []).flatMap((g) => g.buckets ?? []);
     const b5h = buckets.find((b) => b.id === "gemini-5h");
     const bWk = buckets.find((b) => b.id === "gemini-weekly");
     const bArgon = buckets.find((b) => b.id?.includes("argon"));
-    const summary = [
+    const quota = [
       b5h && { label: "5h", b: b5h },
       bWk && { label: "Wk", b: bWk },
       bArgon && { label: "Argon", b: bArgon },
     ].filter(Boolean);
 
-    return h_flex().size_full().min_w(0).px(12).gap(12).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
-      .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
-      .when(Boolean(space?.branch), (el) =>
+    // The agents segment opens the roster; "needs you" jumps straight to the first blocked agent.
+    const agentsSegment = h_flex().id("agents").gap(6).items_center().min_w(0).max_w(260).cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip(`Agents: ${summary.total} total · ${summary.needs} needs you · ${summary.working} working. Click for the roster.`)
+      .on_click(() => openOverlay({ mod: "agy-status", kind: "popup", width: 360, height: 420, props: { popup: "roster" } }))
+      .child(div().size(6).rounded(3).flex_none().bg(summary.needs > 0 ? t.blocked : t.dim))
+      .child(div().min_w(0).truncate().child(`${summary.total} agents`))
+      .when(summary.needs > 0, (el) =>
         el.child(
-          h_flex().id("status-branch").gap(6).items_center().min_w(0).max_w(180).tooltip(space.branch)
+          div().id("needs-jump").min_w(0).truncate().text_color(t.blocked)
+            .hover((s) => s.underline())
+            .tooltip(`Focus ${summary.firstBlockedTask || summary.firstBlocked || "the first blocked agent"}`)
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              if (summary.firstBlocked) run("agent.focus", { terminal: summary.firstBlocked });
+            })
+            .child(`· ${summary.needs} needs you`)
+        )
+      )
+      .when(summary.working > 0, (el) =>
+        el.child(
+          div().min_w(0).truncate()
+            .child(`· ${summary.working} working${layout.showWorkingAge && summary.oldestWorkingAge ? ` (${summary.oldestWorkingAge})` : ""}`)
+        )
+      );
+
+    const workerBadge = h_flex().id("fm-worker-badge").h(20).px(8).gap(6).items_center().flex_none().max_w(280).rounded(5)
+      .bg(withAlpha(warnColor, "26")).border(1).border_color(warnColor)
+      .tooltip(workerTooltip)
+      .child(div().size(7).rounded(4).flex_none().bg(warnColor))
+      .child(div().min_w(0).truncate().font_semibold().text_size(11).text_color(warnColor).child(workerBadgeLabel(workerState.taskName)));
+
+    const limitsPill = h_flex().id("agy-limits").gap(8).px(8).h(22).rounded(5).items_center().min_w(0).max_w(320).cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .tooltip("Click for Antigravity limits & reset times")
+      .on_click(() => openOverlay({ mod: "agy-status", kind: "popup", width: 340, height: 310, props: { popup: true } }))
+      .child(image("icons/antigravity.svg").w(13).h(13))
+      .when(quota.length === 0, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(this.loading ? "AGY…" : "AGY limits")))
+      .children(
+        quota.map(({ label: lbl, b }, i) => {
+          const pct = Math.round((b.remaining_fraction ?? 0) * 100);
+          const cd = layout.showCountdown ? fmtCountdown(b.reset_time) : "";
+          return h_flex().gap(4).items_center().min_w(0)
+            .when(i > 0, (el) => el.child(div().flex_none().text_color(t.dim).child("·")))
+            .child(div().flex_none().text_color(t.muted).child(`${lbl}:`))
+            .child(div().flex_none().font_medium().text_color(pctColor(t, pct)).child(`${pct}%`))
+            .when(Boolean(cd), (el) => el.child(div().min_w(0).truncate().text_size(10.8).text_color(t.dim).child(`(${cd})`)));
+        })
+      );
+
+    return h_flex().size_full().min_w(0).px(12).gap(12).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+      .on_size_change(({ width }, cx) => {
+        const narrow = width < NARROW_BAR;
+        if (narrow === this.narrow) return;
+        this.narrow = narrow;
+        cx.notify();
+      })
+      .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
+      .when(layout.showBranch, (el) =>
+        el.child(
+          h_flex().id("status-branch").gap(6).items_center().flex_none().max_w(180).tooltip(space.branch)
             .child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none())
             .child(div().min_w(0).truncate().child(space.branch))
         )
       )
-      .child(
-        h_flex().gap(6).items_center().flex_none().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)
-          .when(needs > 0, (el) => el.child(div().text_color(t.blocked).child(`· ${needs} needs you`)))
-      )
-      .when(workerState.isWorker, (el) =>
-        el.child(
-          h_flex().id("fm-worker-badge").h(20).px(8).gap(6).items_center().flex_none().rounded(5)
-            .bg(withAlpha(warnColor, "26")).border(1).border_color(warnColor)
-            .tooltip(workerTooltip)
-            .child(div().size(7).rounded(4).flex_none().bg(warnColor))
-            .child(div().font_semibold().text_size(11).text_color(warnColor).child("WORKER · reply in Firstmate"))
-        )
-      )
+      .child(agentsSegment)
+      .when(workerState.isWorker, (el) => el.child(workerBadge))
       .child(div().flex_1().min_w(0))
-      .child(
-        h_flex().id("agy-limits").gap(8).px(8).h(22).rounded(5).items_center().flex_none().cursor_pointer()
-          .hover((s) => s.bg(t.hover))
-          .tooltip("Click for Antigravity limits & reset times")
-          .on_click(() => openOverlay({ mod: "agy-status", kind: "popup", width: 340, height: 310, props: { popup: true } }))
-          .child(image("icons/antigravity.svg").w(13).h(13))
-          .when(summary.length === 0, (el) => el.child(div().text_color(t.dim).child(this.loading ? "AGY…" : "AGY limits")))
-          .children(
-            summary.map(({ label: lbl, b }, i) => {
-              const pct = Math.round((b.remaining_fraction ?? 0) * 100);
-              const cd = fmtCountdown(b.reset_time);
-              return h_flex().gap(4).items_center()
-                .when(i > 0, (el) => el.child(div().text_color(t.dim).child("·")))
-                .child(div().text_color(t.muted).child(`${lbl}:`))
-                .child(div().font_medium().text_color(pctColor(t, pct)).child(`${pct}%`))
-                .when(Boolean(cd), (el) => el.child(div().text_size(10.8).text_color(t.dim).child(`(${cd})`)));
-            })
-          )
-      )
-      .child(div().id("palette").flex_none().text_color(t.dim).cursor_pointer().on_click(() => run("app.palette")).child(this.hint()));
+      .when(!missing, (el) => el.child(limitsPill))
+      .when(layout.showPaletteHint, (el) =>
+        el.child(div().id("palette").flex_none().text_color(t.dim).cursor_pointer().on_click(() => run("app.palette")).child(this.hint()))
+      );
   }
 }

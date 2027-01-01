@@ -56,6 +56,40 @@ function collectNodes(node, out = []) {
   return out;
 }
 
+const texts = (node) => collectNodes(node).flatMap((n) => n.text ?? []);
+
+// A cx for init/refresh: timers and spawns are recorded so a test can fire or await them.
+function makeCx() {
+  const cx = {
+    timers: [],
+    spawns: [],
+    notifies: 0,
+    clipboard: [],
+    stopped: 0,
+    timer: {
+      every(ms, fn) {
+        cx.timers.push({ ms, fn });
+        return { ms, fn };
+      },
+    },
+    spawn(body) {
+      const task = Promise.resolve(body(cx));
+      cx.spawns.push(task);
+      return task;
+    },
+    notify() {
+      cx.notifies++;
+    },
+    write_to_clipboard(text) {
+      cx.clipboard.push(text);
+    },
+    stop_propagation() {
+      cx.stopped++;
+    },
+  };
+  return cx;
+}
+
 async function main() {
   const worker = await import(pathToFileURL(path.join(__dirname, "worker.js")).href);
 
@@ -63,7 +97,7 @@ async function main() {
   const primarySpace = {
     id: "wsl/sp657084453db4e9666f5138f3bb1317d2",
     name: "Firstmate",
-    folder: "/home/andrej/src/firstmate",
+    folder: "/home/dev/src/firstmate",
     machine: "wsl",
     branch: "main",
     active: true,
@@ -78,7 +112,7 @@ async function main() {
     tab: "wsl/tb7228dfd6c888c505258786d3b83e2a38",
     title: "Antigravity",
     name: null,
-    cwd: "/home/andrej/src/firstmate",
+    cwd: "/home/dev/src/firstmate",
     branch: "main",
     status: "working",
     app: "antigravity",
@@ -102,8 +136,8 @@ async function main() {
     tab: primarySpace.tabs[0],
     pane: primaryPane,
     agent: primaryAgent,
-    terminal: { address: "wsl/t4", labels: { "herdr.space": "sp657084453db4e9666f5138f3bb1317d2", "herdr.tab": "tb7228dfd6c888c505258786d3b83e2a38" }, cwd: "/home/andrej/src/firstmate" },
-    focused: { space: primarySpace.id, tab: primaryPane.tab, pane: primaryPane.pane, terminal: "wsl/t4", cwd: "/home/andrej/src/firstmate" },
+    terminal: { address: "wsl/t4", labels: { "herdr.space": "sp657084453db4e9666f5138f3bb1317d2", "herdr.tab": "tb7228dfd6c888c505258786d3b83e2a38" }, cwd: "/home/dev/src/firstmate" },
+    focused: { space: primarySpace.id, tab: primaryPane.tab, pane: primaryPane.pane, terminal: "wsl/t4", cwd: "/home/dev/src/firstmate" },
   });
   assert.equal(primaryRes.isWorker, false);
   assert.deepEqual(primaryRes.reasons, []);
@@ -112,11 +146,11 @@ async function main() {
   //    including when space.branch is fm/* (Tab 1) while Tab 2 is on main,
   //    or when unrelated labels / Windows paths / bracketed titles are present.
   const ordinaryRes = worker.detectWorkerContext({
-    space: { id: "spb39fa5e5a359c4149ca730b5a27d8acb", name: "herdr-app", folder: "C:\\Users\\Andrej\\.config\\herdr-app", branch: "fm/herdr-worker-badge-and-docs", active: true },
+    space: { id: "spb39fa5e5a359c4149ca730b5a27d8acb", name: "herdr-app", folder: "C:\\Users\\dev\\.config\\herdr-app", branch: "fm/herdr-worker-badge-and-docs", active: true },
     tab: { id: "tb0cf18c29a0932be398411778be6dc75d", name: "1", active: true },
-    pane: { pane: "p1", terminal: "t7", tab: "tb0cf18c29a0932be398411778be6dc75d", title: "pwsh", name: null, cwd: "C:\\Users\\Andrej\\.config\\herdr-app", branch: "main", app: null, focused: true },
+    pane: { pane: "p1", terminal: "t7", tab: "tb0cf18c29a0932be398411778be6dc75d", title: "pwsh", name: null, cwd: "C:\\Users\\dev\\.config\\herdr-app", branch: "main", app: null, focused: true },
     terminal: { address: "t7", labels: { repo: "acme/fm-radio", project: "last-fm-api" } },
-    focused: { space: "spb39fa5e5a359c4149ca730b5a27d8acb", tab: "tb0cf18c29a0932be398411778be6dc75d", pane: "p1", terminal: "t7", cwd: "C:\\Users\\Andrej\\.config\\herdr-app" },
+    focused: { space: "spb39fa5e5a359c4149ca730b5a27d8acb", tab: "tb0cf18c29a0932be398411778be6dc75d", pane: "p1", terminal: "t7", cwd: "C:\\Users\\dev\\.config\\herdr-app" },
   });
   assert.equal(ordinaryRes.isWorker, false);
 
@@ -162,7 +196,7 @@ async function main() {
   const workerSpace = {
     id: "wsl/fm-firstmate-b123951d",
     name: "herdr-config",
-    folder: "/home/andrej/src/firstmate/projects/herdr-config",
+    folder: "/home/dev/src/firstmate/projects/herdr-config",
     machine: "wsl",
     branch: "fm/herdr-worker-badge-and-docs",
     active: false,
@@ -171,13 +205,14 @@ async function main() {
       { id: "wsl/firstmate-b123951d-fm-wow-agents-and-skills", name: "2", active: false },
     ],
   };
+  const workerCwd = "/home/dev/.treehouse/herdr-config-4b83f9/1/herdr-config";
   const workerPane = {
     pane: "wsl/p540ecc0c4357e2e63f8b356e7fca7952",
     terminal: "wsl/t4g",
     tab: "wsl/firstmate-b123951d-fm-herdr-worker-badge-and-docs",
     title: "✦ Working",
     name: null,
-    cwd: "/home/andrej/.treehouse/herdr-config-4b83f9/1/herdr-config",
+    cwd: workerCwd,
     branch: "fm/herdr-worker-badge-and-docs",
     status: "working",
     app: "firstmate-agy",
@@ -201,7 +236,7 @@ async function main() {
   const treehouseOnly = worker.detectWorkerContext({
     space: { id: "sp123", name: "work", folder: "C:\\src" },
     tab: { id: "tb123", name: "1" },
-    pane: { pane: "p9", terminal: "t9", tab: "tb123", cwd: "\\\\wsl.localhost\\Ubuntu\\home\\andrej\\.treehouse\\repo-1\\1\\repo", title: "bash", branch: "main" },
+    pane: { pane: "p9", terminal: "t9", tab: "tb123", cwd: "\\\\wsl.localhost\\Ubuntu\\home\\dev\\.treehouse\\repo-1\\1\\repo", title: "bash", branch: "main" },
   });
   assert.equal(treehouseOnly.isWorker, true);
   assert.deepEqual(treehouseOnly.reasons, ["pane.cwd"]);
@@ -242,8 +277,8 @@ async function main() {
     spaces: [primarySpace],
     panes: [primaryPane],
     agents: [primaryAgent, { address: "wsl/t4g", pane: workerPane.pane, space: workerSpace.id, tab: workerPane.tab, app: "firstmate-agy", focused: false }],
-    terminals: [{ address: "wsl/t4g", cwd: workerPane.cwd, labels: { "herdr.tab": "firstmate-b123951d-fm-peeked" } }],
-    focused: { space: primarySpace.id, tab: primaryPane.tab, pane: null, terminal: "wsl/t4g", shown: null, agent: "wsl/t4g", cwd: workerPane.cwd },
+    terminals: [{ address: "wsl/t4g", cwd: workerCwd, labels: { "herdr.tab": "firstmate-b123951d-fm-peeked" } }],
+    focused: { space: primarySpace.id, tab: primaryPane.tab, pane: null, terminal: "wsl/t4g", shown: null, agent: "wsl/t4g", cwd: workerCwd },
   });
   assert.equal(worker.detectWorkerContext(peekWorker).isWorker, true);
   assert.equal(worker.detectWorkerContext(peekWorker).taskName, "peeked");
@@ -253,7 +288,7 @@ async function main() {
     panes: [workerPane],
     agents: [{ address: "wsl/t4g", pane: workerPane.pane, space: workerSpace.id, tab: workerPane.tab, app: "firstmate-agy", focused: true }],
     terminals: [{ address: "wsl/t-shown", cwd: "/tmp", labels: {} }],
-    focused: { space: workerSpace.id, tab: workerPane.tab, pane: workerPane.pane, terminal: "wsl/t4g", shown: "wsl/t-shown", agent: null, cwd: workerPane.cwd },
+    focused: { space: workerSpace.id, tab: workerPane.tab, pane: workerPane.pane, terminal: "wsl/t4g", shown: "wsl/t-shown", agent: null, cwd: workerCwd },
   });
   assert.equal(shownPlainOnWorkerPane.focused, null);
   assert.equal(worker.detectWorkerContext(shownPlainOnWorkerPane).isWorker, false);
@@ -262,7 +297,7 @@ async function main() {
     spaces: [primarySpace],
     panes: [primaryPane],
     agents: [primaryAgent, { address: "wsl/t4g", pane: workerPane.pane, space: workerSpace.id, tab: workerPane.tab, app: "firstmate-agy", focused: false }],
-    terminals: [{ address: "wsl/t4g", cwd: workerPane.cwd, labels: { "herdr.tab": "firstmate-b123951d-fm-shown" } }],
+    terminals: [{ address: "wsl/t4g", cwd: workerCwd, labels: { "herdr.tab": "firstmate-b123951d-fm-shown" } }],
     focused: { space: primarySpace.id, tab: primaryPane.tab, pane: primaryPane.pane, terminal: "wsl/t4", shown: "wsl/t4g", agent: null, cwd: primaryPane.cwd },
   });
   assert.equal(worker.detectWorkerContext(shownWorkerOnPlainPane).isWorker, true);
@@ -272,7 +307,7 @@ async function main() {
     spaces: [primarySpace],
     panes: [{ pane: "p-mod", terminal: null, mod: "files", tab: primaryPane.tab, title: "Files", focused: true }],
     agents: [{ address: "wsl/t4g", pane: workerPane.pane, space: workerSpace.id, tab: workerPane.tab, app: "firstmate-agy", focused: true }],
-    terminals: [{ address: "wsl/t4g", cwd: workerPane.cwd, labels: { "herdr.tab": "firstmate-b123951d-fm-other" } }],
+    terminals: [{ address: "wsl/t4g", cwd: workerCwd, labels: { "herdr.tab": "firstmate-b123951d-fm-other" } }],
     focused: { space: primarySpace.id, tab: primaryPane.tab, pane: "p-mod", terminal: null, shown: null, agent: "wsl/t4g", cwd: null },
   });
   assert.equal(modPaneWithFocusedAgentElsewhere.agent, null);
@@ -328,21 +363,157 @@ async function main() {
   });
   assert.equal(nullFocusedMatchesSameTabAgent.agent, primaryAgent);
 
-  // 7. Integration test of AgyStatus render() via vm (matching sound-library/test.cjs style).
+  // 7. Pure roster helpers: task labels, ages, grouping, summary, badge text, bar layout.
+  const now = Date.UTC(2026, 0, 1, 12);
+  const terminalsFor = [
+    { address: "wsl/t-blocked", labels: { "firstmate.task": " fix-tests " } },
+    { address: "wsl/t-pane", labels: {} },
+    { address: "wsl/t-blank", labels: { "firstmate.task": "   " } },
+  ];
+  assert.equal(worker.taskLabelFor({ address: "wsl/t-blocked" }, terminalsFor), "fix-tests");
+  assert.equal(worker.taskLabelFor({ address: "wsl/t-pane", pane_name: "Pane", tab_name: "3" }, terminalsFor), "Pane");
+  assert.equal(worker.taskLabelFor({ address: "wsl/t-pane", pane_name: null, tab_name: "3" }, terminalsFor), "3");
+  assert.equal(worker.taskLabelFor({ address: "wsl/t-blank", pane_name: null }, terminalsFor), "");
+  assert.equal(worker.taskLabelFor({ address: "wsl/t-unknown", pane_name: null }, terminalsFor), "");
+  assert.equal(worker.taskLabelFor(undefined, terminalsFor), "");
+
+  for (const [since, expected] of [
+    [undefined, ""],
+    [null, ""],
+    ["1767264000000", ""],
+    [now - 30_000, "<1m"],
+    [now + 30_000, "<1m"],
+    [now - 5 * 60_000, "5m"],
+    [now - 59 * 60_000, "59m"],
+    [now - 60 * 60_000, "1h"],
+    [now - 23 * 3_600_000, "23h"],
+    [now - 24 * 3_600_000, "1d"],
+    [now - 50 * 3_600_000, "2d"],
+  ]) {
+    assert.equal(worker.fmtAge(since, now), expected, `fmtAge(${since})`);
+  }
+
+  const rosterAgents = [
+    { address: "wsl/t-idle", pane_name: "Logs", tab_name: "1", status: "idle", since: now - 2 * 3_600_000 },
+    { address: "wsl/t-blocked", pane_name: null, tab_name: "2", status: "blocked", since: now - 5 * 60_000 },
+    { address: "wsl/t-done", pane_name: null, tab_name: "4", status: "done" },
+    { address: "wsl/t-working", pane_name: null, tab_name: "5", status: "working", since: now - 3 * 3_600_000 },
+    { address: "wsl/t-working-old", pane_name: "Builder", tab_name: "6", status: "working", since: now - 26 * 3_600_000 },
+  ];
+  const groups = worker.groupAgents(rosterAgents, terminalsFor, now);
+  assert.deepEqual(
+    groups.map((g) => [g.status, g.label, g.rows.length]),
+    [
+      ["blocked", "needs you", 1],
+      ["working", "working", 2],
+      ["done", "done", 1],
+      ["idle", "idle", 1],
+    ],
+  );
+  assert.equal(groups[0].rows[0].task, "fix-tests");
+  assert.equal(groups[0].rows[0].age, "5m");
+  assert.deepEqual(
+    groups[1].rows.map((r) => [r.task, r.age]),
+    [
+      ["5", "3h"],
+      ["Builder", "1d"],
+    ],
+  );
+  assert.equal(groups[2].rows[0].age, "");
+  assert.deepEqual(worker.groupAgents([], [], now), []);
+  assert.deepEqual(worker.groupAgents(rosterAgents.slice(3), [], now).map((g) => g.status), ["working"]);
+
+  assert.equal(
+    worker.rosterText(groups),
+    ["blocked  fix-tests  5m", "working  5  3h", "working  Builder  1d", "done  4", "idle  Logs  2h"].join("\n"),
+  );
+  assert.equal(worker.rosterText(worker.groupAgents([{ address: "a", status: "idle" }], [], now)), "idle  (unnamed)");
+  assert.equal(worker.rosterText([]), "");
+
+  const summary = worker.summarizeAgents(rosterAgents, terminalsFor, now);
+  assert.deepEqual(summary, {
+    total: 5,
+    needs: 1,
+    firstBlocked: "wsl/t-blocked",
+    firstBlockedTask: "fix-tests",
+    working: 2,
+    oldestWorkingAge: "1d",
+  });
+  assert.deepEqual(worker.summarizeAgents([], [], now), {
+    total: 0,
+    needs: 0,
+    firstBlocked: null,
+    firstBlockedTask: null,
+    working: 0,
+    oldestWorkingAge: "",
+  });
+  // Working agents without `since` (older cores) show no age.
+  assert.equal(worker.summarizeAgents([{ status: "working" }, { status: "working", since: now - 60_000 }], [], now).oldestWorkingAge, "1m");
+
+  assert.equal(worker.workerBadgeLabel("fix-tests"), "WORKER · fix-tests");
+  assert.equal(worker.workerBadgeLabel("  fix-tests  "), "WORKER · fix-tests");
+  assert.equal(worker.workerBadgeLabel("a".repeat(worker.WORKER_BADGE_TASK_MAX)), `WORKER · ${"a".repeat(worker.WORKER_BADGE_TASK_MAX)}`);
+  assert.equal(worker.workerBadgeLabel("a".repeat(worker.WORKER_BADGE_TASK_MAX + 1)), worker.WORKER_BADGE_FALLBACK);
+  assert.equal(worker.workerBadgeLabel("herdr-worker-badge-and-docs"), "WORKER · reply in Firstmate");
+  for (const missing of [null, undefined, "", "   "]) assert.equal(worker.workerBadgeLabel(missing), "WORKER · reply in Firstmate");
+
+  for (const [input, expected] of [
+    [{}, { narrow: false, showBranch: false, showCountdown: true, showWorkingAge: true, showPaletteHint: true }],
+    [{ branch: "main" }, { narrow: false, showBranch: true, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
+    [{ isWorker: true }, { narrow: false, showBranch: false, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
+    // The WORKER pill names the task: the branch goes, and the countdown goes with either.
+    [{ branch: "fm/fix-tests", isWorker: true }, { narrow: false, showBranch: false, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
+    // A narrow bar sheds the countdown, ages and palette hint.
+    [{ narrow: true }, { narrow: true, showBranch: false, showCountdown: false, showWorkingAge: false, showPaletteHint: false }],
+    [{ narrow: true, branch: "main" }, { narrow: true, showBranch: true, showCountdown: false, showWorkingAge: false, showPaletteHint: false }],
+  ]) {
+    assert.deepEqual(worker.barLayout(input), expected, `barLayout(${JSON.stringify(input)})`);
+  }
+
+  // 8. Integration tests of AgyStatus via vm (matching sound-library/test.cjs style).
+  const shortWorkerSpace = {
+    id: "wsl/fm-firstmate-b123951d",
+    name: "herdr-config",
+    folder: "/home/dev/src/firstmate/projects/herdr-config",
+    machine: "wsl",
+    branch: "fm/fix-tests",
+    active: false,
+    tabs: [{ id: "wsl/firstmate-b123951d-fm-fix-tests", name: "1", active: true }],
+  };
+  const shortWorkerPane = {
+    pane: "wsl/p-short",
+    terminal: "wsl/t4s",
+    tab: "wsl/firstmate-b123951d-fm-fix-tests",
+    title: "✦ Working",
+    name: null,
+    cwd: "/home/dev/.treehouse/herdr-config-4b83f9/1/fix-tests",
+    branch: "fm/fix-tests",
+    status: "working",
+    app: "firstmate-agy",
+    focused: true,
+  };
+
   let mockSpaces = [primarySpace, workerSpace];
   let mockAgents = [
     primaryAgent,
-    { address: "wsl/t4g", pane: workerPane.pane, space: workerSpace.id, tab: workerPane.tab, status: "working", app: "firstmate-agy" },
+    { address: "wsl/t4g", pane: workerPane.pane, space: workerSpace.id, tab: workerPane.tab, status: "working", app: "firstmate-agy", since: Date.now() - 2 * 3_600_000 },
   ];
   let mockPanes = [primaryPane, workerPane];
   let mockTerminals = [];
-  let mockFocused = { space: primarySpace.id, tab: primaryPane.tab, pane: primaryPane.pane, terminal: "wsl/t4", cwd: "/home/andrej/src/firstmate" };
+  let mockFocused = { space: primarySpace.id, tab: primaryPane.tab, pane: primaryPane.pane, terminal: "wsl/t4", cwd: "/home/dev/src/firstmate" };
+  let mockProps = {};
+  let mockExec = async () => ({ code: 1, stdout: "" });
+  let execCalls = 0;
+  const runs = [];
+  const overlays = [];
+  const closed = [];
+  const quotaFixture = {
+    updated_at: Date.now(),
+    groups: [{ name: "Gemini", buckets: [{ id: "gemini-5h", name: "5h Remaining", remaining_fraction: 0.85, reset_time: new Date(Date.now() + 3 * 3_600_000).toISOString() }] }],
+  };
 
   const sharedStore = {
-    "agy.usage": {
-      updated_at: Date.now(),
-      groups: [{ name: "Gemini", buckets: [{ id: "gemini-5h", name: "5h Remaining", remaining_fraction: 0.85 }] }],
-    },
+    "agy.usage": quotaFixture,
   };
   const context = {
     View: class {},
@@ -365,18 +536,24 @@ async function main() {
       hover: "#27272a",
       working: "#e5c07b",
       blocked: "#e06c75",
+      done: "#98c379",
+      idle: "#71717a",
       accent: "#61afef",
       popover: "#18181b",
       surface: "#27272a",
     }),
-    run: () => null,
+    run: (name, args) => runs.push([name, args]),
     window: () => ({ platform: "windows" }),
     keys: () => [{ section: "global", action: "app.palette", keys: "ctrl-shift-p" }],
-    exec: async () => ({ code: 0, stdout: "", stderr: "" }),
+    exec: (...args) => {
+      execCalls++;
+      return mockExec(...args);
+    },
     shared: (k) => sharedStore[k],
     setShared: (k, v) => { sharedStore[k] = v; },
-    openOverlay: () => "ov1",
-    props: () => ({}),
+    openOverlay: (spec) => { overlays.push(spec); return `ov${overlays.length}`; },
+    closeOverlay: (id) => closed.push(id),
+    props: () => mockProps,
     appHome: () => __dirname,
     checking: () => false,
     fs: { mkdir: async () => {}, writeFile: async () => {} },
@@ -393,28 +570,314 @@ async function main() {
   const statusBar = new context.AgyStatus();
   statusBar.loading = false;
 
-  // Primary Firstmate focused: worker badge must NOT render, while AGY quota must render.
-  const primaryTree = collectNodes(statusBar.render({}));
-  assert.equal(primaryTree.some((n) => n.elementId === "fm-worker-badge"), false);
-  assert.ok(primaryTree.some((n) => n.elementId === "agy-limits"));
-  assert.ok(primaryTree.some((n) => (n.text ?? []).includes("85%")));
+  // 9. `herdr-app check` runs init() for real: with checking() true nothing may run.
+  context.checking = () => true;
+  {
+    const cx = makeCx();
+    const before = execCalls;
+    statusBar.init({}, cx);
+    assert.equal(execCalls, before, "checking() must not exec agy");
+    assert.equal(cx.timers.length, 0, "checking() must not register timers");
+    assert.equal(cx.spawns.length, 0, "checking() must not spawn");
+    assert.equal(cx.notifies, 0, "checking() must not notify");
+  }
+  // A popup copy (quota or roster) never refreshes or ticks either: the bar's copy does.
+  context.checking = () => false;
+  for (const popup of [true, "roster"]) {
+    mockProps = { popup };
+    const cx = makeCx();
+    const before = execCalls;
+    statusBar.init({}, cx);
+    assert.equal(execCalls, before, `popup ${popup} must not exec agy`);
+    assert.equal(cx.timers.length, 0, `popup ${popup} must not register timers`);
+    assert.equal(cx.spawns.length, 0, `popup ${popup} must not spawn`);
+  }
+  mockProps = {};
 
-  // Switch focus to worker pane: badge MUST render prominently.
-  mockSpaces = [{ ...primarySpace, active: false }, { ...workerSpace, active: true }];
-  mockFocused = { space: workerSpace.id, tab: workerPane.tab, pane: workerPane.pane, terminal: "wsl/t4g", cwd: workerPane.cwd };
-  const workerTree = collectNodes(statusBar.render({}));
-  const badge = workerTree.find((n) => n.elementId === "fm-worker-badge");
-  assert.ok(badge, "Expected fm-worker-badge to render for worker pane");
-  const badgeNodes = collectNodes(badge);
-  assert.ok(badgeNodes.some((n) => (n.text ?? []).includes("WORKER · reply in Firstmate")));
-  assert.match(badge.props.tooltip, /herdr-worker-badge-and-docs/);
-  const branchEl = workerTree.find((n) => n.elementId === "status-branch");
-  assert.ok(branchEl && branchEl.props.max_w === 180 && branchEl.props.min_w === 0);
-  assert.equal(branchEl.props.tooltip, workerSpace.branch);
-  const limitsEl = workerTree.find((n) => n.elementId === "agy-limits");
-  const paletteEl = workerTree.find((n) => n.elementId === "palette");
-  assert.ok(limitsEl && "flex_none" in limitsEl.props);
-  assert.ok(paletteEl && "flex_none" in paletteEl.props);
+  // 10. The 30 s re-render only ticks once quota data exists; the 2 min timer refreshes.
+  {
+    const cx = makeCx();
+    statusBar.init({}, cx);
+    assert.deepEqual(cx.timers.map((t) => t.ms), [120000, 30000]);
+    assert.equal(cx.spawns.length, 1, "init starts one refresh");
+    await Promise.all(cx.spawns);
+    assert.equal(statusBar.loading, false);
+
+    delete sharedStore["agy.usage"];
+    const before = cx.notifies;
+    cx.timers.find((t) => t.ms === 30000).fn(cx);
+    assert.equal(cx.notifies, before, "no quota data: the 30 s timer must not re-render");
+
+    sharedStore["agy.usage"] = { updated_at: Date.now(), groups: [] };
+    cx.timers.find((t) => t.ms === 30000).fn(cx);
+    assert.equal(cx.notifies, before + 1, "quota data: the 30 s timer re-renders");
+
+    const execBefore = execCalls;
+    statusBar.refresh(cx); // loading in flight: a second refresh is refused
+    assert.equal(cx.spawns.length, 2);
+    cx.timers.find((t) => t.ms === 120000).fn(cx);
+    assert.equal(cx.spawns.length, 2, "refresh while loading is a no-op");
+    await Promise.all(cx.spawns);
+    cx.timers.find((t) => t.ms === 120000).fn(cx);
+    assert.equal(execCalls, execBefore + 2, "the 2 min timer refreshes once idle");
+    await Promise.all(cx.spawns);
+    assert.equal(sharedStore["agy.missing"], undefined, "a resolved exec (even a failing one) is not a missing agy");
+  }
+
+  // 11. A missing agy (exec rejects) hides the quota pill until a refresh succeeds again.
+  {
+    const cx = makeCx();
+    mockExec = async () => { throw new Error("not installed"); };
+    statusBar.refresh(cx);
+    await Promise.all(cx.spawns);
+    assert.equal(sharedStore["agy.missing"], true);
+    let tree = collectNodes(statusBar.render(cx));
+    assert.equal(tree.some((n) => n.elementId === "agy-limits"), false, "no agy: the quota pill is hidden");
+    assert.ok(tree.some((n) => n.elementId === "palette"), "no agy: the rest of the bar stays");
+
+    // A repeated failure does not re-set the shared flag (that would re-render every mod).
+    const sets = [];
+    const originalSet = context.setShared;
+    context.setShared = (k, v) => { sets.push(k); originalSet(k, v); };
+    statusBar.refresh(cx);
+    await Promise.all(cx.spawns);
+    context.setShared = originalSet;
+    assert.deepEqual(sets, [], "agy.missing only changes when its value changes");
+
+    mockExec = async () => ({
+      code: 0,
+      stdout: `Antigravity v1\n${JSON.stringify({ command: { data: { groups: [{ name: "Gemini", buckets: [{ id: "gemini-5h", remaining_fraction: 0.4 }] }] } } })}`,
+    });
+    statusBar.refresh(cx);
+    await Promise.all(cx.spawns);
+    assert.equal(sharedStore["agy.missing"], false, "a later success clears agy.missing");
+    tree = collectNodes(statusBar.render(cx));
+    assert.ok(tree.some((n) => n.elementId === "agy-limits"), "agy is back: the quota pill returns");
+    assert.ok(texts(tree.find((n) => n.elementId === "agy-limits")).includes("40%"));
+    assert.equal(statusBar.loading, false);
+
+    // Bad JSON after a successful exec is swallowed, and is not a missing agy either.
+    mockExec = async () => ({ code: 0, stdout: "{not json" });
+    statusBar.refresh(cx);
+    await Promise.all(cx.spawns);
+    assert.equal(sharedStore["agy.missing"], false);
+    assert.equal(statusBar.loading, false);
+    mockExec = async () => ({ code: 1, stdout: "" });
+  }
+
+  // 12. Primary Firstmate focused: no worker badge; branch and quota show; the agents segment is live.
+  mockProps = {};
+  sharedStore["agy.usage"] = quotaFixture;
+  {
+    const cx = makeCx();
+    const tree = collectNodes(statusBar.render(cx));
+    assert.equal(tree.some((n) => n.elementId === "fm-worker-badge"), false);
+    const branchEl = tree.find((n) => n.elementId === "status-branch");
+    assert.ok(branchEl, "a branch shows when no worker badge does");
+    assert.equal(branchEl.props.tooltip, primarySpace.branch);
+    assert.equal(branchEl.props.max_w, 180, "the branch is bounded");
+    assert.ok("flex_none" in branchEl.props);
+    assert.equal(branchEl._children[1].props.min_w, 0, "the branch text may shrink");
+    assert.ok("truncate" in branchEl._children[1].props, "the branch text truncates");
+
+    const limitsEl = tree.find((n) => n.elementId === "agy-limits");
+    assert.ok(limitsEl, "AGY quota renders");
+    assert.equal(limitsEl.props.max_w, 320, "the quota pill is bounded");
+    assert.equal(limitsEl.props.min_w, 0, "the quota pill may shrink instead of clipping");
+    assert.ok(texts(limitsEl).includes("85%"));
+    assert.ok(!texts(limitsEl).some((s) => /^\(\d+h \d+m\)$/.test(s)), "a shown branch omits the countdown");
+    assert.ok("on_click" in limitsEl.props);
+
+    const segment = tree.find((n) => n.elementId === "agents");
+    assert.ok(segment, "the agents segment renders");
+    assert.equal(segment.props.max_w, 260, "the segment is bounded");
+    assert.equal(segment.props.min_w, 0, "the segment may shrink instead of clipping");
+    assert.ok("on_click" in segment.props, "clicking the segment opens the roster");
+    const segmentTexts = texts(segment);
+    assert.ok(segmentTexts.includes("2 agents"));
+    assert.ok(segmentTexts.includes("· 2 working (2h)"), "working count with the oldest working age");
+    assert.equal(tree.some((n) => n.elementId === "needs-jump"), false, "no blocked agents: no needs-you jump");
+  }
+
+  // 13. No branch: the quota countdown is back; blocked agents add a jump-to-first button.
+  mockSpaces = [{ ...primarySpace, branch: null }];
+  mockAgents = [
+    primaryAgent,
+    { address: "wsl/t4g", pane: workerPane.pane, space: workerSpace.id, tab: workerPane.tab, status: "working", app: "firstmate-agy", since: Date.now() - 2 * 3_600_000 },
+    { address: "wsl/t-blk", pane: "wsl/p-blk", space: primarySpace.id, tab: primaryPane.tab, status: "blocked", app: "pi", since: Date.now() - 10 * 60_000 },
+    { address: "wsl/t-done", pane: "wsl/p-done", space: primarySpace.id, tab: primaryPane.tab, status: "done", app: "pi" },
+  ];
+  mockTerminals = [{ address: "wsl/t-blk", labels: { "firstmate.task": "fix-tests" } }];
+  {
+    const cx = makeCx();
+    const tree = collectNodes(statusBar.render(cx));
+    assert.equal(tree.some((n) => n.elementId === "status-branch"), false, "no branch, no branch label");
+    assert.ok(texts(tree.find((n) => n.elementId === "agy-limits")).some((s) => /^\(\d+h \d+m\)$/.test(s)), "no branch or badge: the countdown shows");
+
+    const segment = tree.find((n) => n.elementId === "agents");
+    const segmentTexts = texts(segment);
+    assert.ok(segmentTexts.includes("4 agents"));
+    assert.ok(segmentTexts.some((s) => s === "· 1 needs you"), "blocked agents are counted");
+    assert.ok(segmentTexts.some((s) => /^· 2 working \(\d+h\)$/.test(s)));
+    assert.match(segment.props.tooltip, /4 total · 1 needs you · 2 working/);
+
+    const jump = tree.find((n) => n.elementId === "needs-jump");
+    assert.ok(jump, "blocked agents render a direct jump");
+    assert.match(jump.props.tooltip, /Focus fix-tests/);
+    assert.ok("on_click" in jump.props);
+    assert.equal(overlays.length, 0);
+    jump.props.on_click({}, cx);
+    assert.equal(cx.stopped, 1, "the jump keeps the roster from opening too");
+    // vm-realm objects: compare by JSON (deepStrictEqual checks prototypes).
+    assert.equal(JSON.stringify(runs.pop()), JSON.stringify(["agent.focus", { terminal: "wsl/t-blk" }]));
+    assert.equal(overlays.length, 0);
+    segment.props.on_click({}, cx);
+    assert.equal(
+      JSON.stringify(overlays.pop()),
+      JSON.stringify({ mod: "agy-status", kind: "popup", width: 360, height: 420, props: { popup: "roster" } }),
+    );
+  }
+
+  // 14. Worker pane focused: a task-named WORKER pill, no branch, no countdown, nothing that clips.
+  mockSpaces = [{ ...primarySpace, branch: null, active: false }, { ...shortWorkerSpace, active: true }];
+  mockPanes = [primaryPane, shortWorkerPane];
+  mockFocused = { space: shortWorkerSpace.id, tab: shortWorkerPane.tab, pane: shortWorkerPane.pane, terminal: "wsl/t4s", cwd: shortWorkerPane.cwd };
+  {
+    const cx = makeCx();
+    const tree = collectNodes(statusBar.render(cx));
+    const badge = tree.find((n) => n.elementId === "fm-worker-badge");
+    assert.ok(badge, "Expected fm-worker-badge to render for worker pane");
+    assert.ok(texts(badge).includes("WORKER · fix-tests"), "a short task names the pill");
+    assert.match(badge.props.tooltip, /Firstmate worker \(fix-tests\)/);
+    assert.equal(badge.props.max_w, 280, "the badge is bounded");
+    assert.ok("flex_none" in badge.props);
+    assert.equal(tree.some((n) => n.elementId === "status-branch"), false, "the pill names the task: the branch goes");
+    const limitsEl = tree.find((n) => n.elementId === "agy-limits");
+    assert.ok(limitsEl && "on_click" in limitsEl.props);
+    assert.ok(!texts(limitsEl).some((s) => /^\(\d+h \d+m\)$/.test(s)), "the worker badge omits the countdown");
+    const paletteEl = tree.find((n) => n.elementId === "palette");
+    assert.ok(paletteEl && "flex_none" in paletteEl.props);
+    const root = tree[0];
+    assert.ok(root && "on_size_change" in root.props, "the bar tracks its own width");
+  }
+  // A long task keeps the standing warning; the tooltip still names it.
+  mockSpaces = [{ ...primarySpace, branch: null, active: false }, { ...workerSpace, active: true }];
+  mockPanes = [primaryPane, workerPane];
+  mockFocused = { space: workerSpace.id, tab: workerPane.tab, pane: workerPane.pane, terminal: "wsl/t4g", cwd: workerCwd };
+  {
+    const tree = collectNodes(statusBar.render(makeCx()));
+    const badge = tree.find((n) => n.elementId === "fm-worker-badge");
+    assert.ok(texts(badge).includes("WORKER · reply in Firstmate"));
+    assert.match(badge.props.tooltip, /herdr-worker-badge-and-docs/);
+    assert.equal(tree.some((n) => n.elementId === "status-branch"), false);
+  }
+
+  // 15. A narrow bar (on_size_change below NARROW_BAR) sheds the palette hint, ages and countdown.
+  {
+    const cx = makeCx();
+    const tree = collectNodes(statusBar.render(cx));
+    const root = tree[0];
+    assert.ok(tree.some((n) => n.elementId === "palette"), "a wide bar keeps the palette hint");
+    const notifies = cx.notifies;
+    root.props.on_size_change({ width: worker.NARROW_BAR + 400 }, cx);
+    assert.equal(cx.notifies, notifies, "staying wide re-renders nothing");
+    root.props.on_size_change({ width: worker.NARROW_BAR - 100 }, cx);
+    assert.equal(cx.notifies, notifies + 1, "turning narrow re-renders once");
+    assert.equal(statusBar.narrow, true);
+    root.props.on_size_change({ width: 900 }, cx);
+    assert.equal(cx.notifies, notifies + 1, "still narrow: no extra re-render");
+
+    const narrowTree = collectNodes(statusBar.render(cx));
+    assert.equal(narrowTree.some((n) => n.elementId === "palette"), false, "narrow: no palette hint");
+    assert.ok(narrowTree.some((n) => n.elementId === "agy-limits"), "narrow: the quota pill stays (bounded)");
+    const segmentTexts = texts(narrowTree.find((n) => n.elementId === "agents"));
+    assert.ok(segmentTexts.some((s) => /^· \d+ working$/.test(s)), "narrow: the working count without its age");
+    assert.ok(!segmentTexts.some((s) => /\(\d+h\)/.test(s)));
+    const limitsTexts = texts(narrowTree.find((n) => n.elementId === "agy-limits"));
+    assert.ok(!limitsTexts.some((s) => /^\(\d+h \d+m\)$/.test(s)), "narrow: no countdown");
+    assert.ok(limitsTexts.includes("85%"), "narrow: the percentages stay");
+
+    // Back to wide, with no branch and no badge: the countdown and hint return.
+    mockSpaces = [{ ...primarySpace, branch: null }];
+    mockPanes = [primaryPane];
+    mockFocused = { space: primarySpace.id, tab: primaryPane.tab, pane: primaryPane.pane, terminal: "wsl/t4", cwd: primaryPane.cwd };
+    const wideRoot = collectNodes(statusBar.render(cx))[0];
+    wideRoot.props.on_size_change({ width: 1600 }, cx);
+    assert.equal(statusBar.narrow, false);
+    const wideTree = collectNodes(statusBar.render(cx));
+    assert.ok(wideTree.some((n) => n.elementId === "palette"));
+    assert.ok(texts(wideTree.find((n) => n.elementId === "agy-limits")).some((s) => /^\(\d+h \d+m\)$/.test(s)));
+  }
+
+  // 16. The roster popup: groups in order, ages, click-to-focus, Copy roster.
+  mockProps = { popup: "roster", overlay: "ov-roster" };
+  {
+    const cx = makeCx();
+    const tree = collectNodes(statusBar.render(cx));
+    const all = texts(tree[0]);
+    assert.ok(all.includes("Agents · 4"), "the header counts every agent");
+    assert.ok(all.some((s) => /^1 needs you · 2 working$/.test(s)));
+    const headers = all.filter((s) => /^(needs you|working|done|idle) · \d+$/.test(s));
+    assert.deepEqual(headers, ["needs you · 1", "working · 2", "done · 1"], "groups in display order, empty ones left out");
+
+    const rows = tree.filter((n) => typeof n.elementId === "string" && /^roster-wsl_/.test(n.elementId));
+    // [id, task, age, dot color] in display order: needs you, working, done.
+    assert.deepEqual(
+      rows.map((r) => [r.elementId, texts(r)[0], texts(r)[1], r._children[0].props.bg]),
+      [
+        ["roster-wsl_t-blk", "fix-tests", "10m", "#e06c75"],
+        ["roster-wsl_t4", "Captain quarters", "", "#e5c07b"],
+        ["roster-wsl_t4g", "wsl/t4g", "2h", "#e5c07b"],
+        ["roster-wsl_t-done", "wsl/t-done", "", "#98c379"],
+      ],
+    );
+    assert.match(rows[0].props.tooltip, /Focus fix-tests/);
+    assert.match(rows[2].props.tooltip, /Focus wsl\/t4g/, "an unnamed agent shows its address");
+    rows[0].props.on_click({}, cx);
+    assert.equal(JSON.stringify(runs.pop()), JSON.stringify(["agent.focus", { terminal: "wsl/t-blk" }]));
+    assert.deepEqual(closed, ["ov-roster"], "a row closes the popup after focusing");
+
+    const copy = tree.find((n) => n.elementId === "roster-copy");
+    assert.ok(copy && texts(copy).includes("Copy roster"));
+    copy.props.on_click({}, cx);
+    assert.deepEqual(cx.clipboard[0].split("\n"), [
+      "blocked  fix-tests  10m",
+      "working  Captain quarters",
+      "working  (unnamed)  2h",
+      "done  (unnamed)",
+    ]);
+    assert.equal(tree.some((n) => n.elementId === "roster-list"), true, "the roster scrolls");
+  }
+  // An empty fleet shows a hint rather than an empty popup.
+  {
+    const agentsBefore = mockAgents;
+    mockAgents = [];
+    const tree = collectNodes(statusBar.render(makeCx()));
+    assert.ok(texts(tree[0]).includes("Agents · 0"));
+    assert.ok(texts(tree[0]).includes("No agents right now."));
+    mockAgents = agentsBefore;
+  }
+
+  // 17. The quota popup still renders its buckets, and a bar copy routes popups by props.
+  mockProps = { popup: true };
+  {
+    const tree = collectNodes(statusBar.render(makeCx()));
+    assert.ok(texts(tree[0]).includes("Antigravity Limits & Resets"));
+    assert.ok(texts(tree[0]).includes("85%"));
+    assert.ok(texts(tree[0]).some((s) => s.startsWith("resets in ")));
+    assert.equal(tree.some((n) => n.elementId === "roster-copy"), false);
+  }
+  mockProps = {};
+
+  // 18. No fixture hardcodes a personal path (the needles are built at runtime so this file cannot match itself).
+  {
+    const user = ["An", "dr", "ej"].join("");
+    for (const file of ["main.js", "worker.js", "test.cjs"]) {
+      const src = fs.readFileSync(path.join(__dirname, file), "utf8");
+      assert.ok(!src.includes(`/home/${user.toLowerCase()}`), `${file} must not hardcode /home/<user>`);
+      assert.ok(!src.includes(`Users\\${user}`), `${file} must not hardcode C:\\Users\\<user>`);
+    }
+  }
 
   console.log("agy-status worker indicator checks passed.");
 }
