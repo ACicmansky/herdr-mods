@@ -1,0 +1,10 @@
+{
+  "place": "none",
+  "title": "Viewer",
+  "link_handlers": [
+    {
+      "kind": "file",
+      "pattern": "(?i)\\.(md|markdown|txt|json|yml|yaml|toml|js|mjs|cjs|ts|tsx|jsx|py|rs|go|c|h|cpp|hpp|cs|java|kt|rb|sh|ps1|sql|html|css|svg|xml|ini|cfg|log)$"
+    }
+  ]
+}

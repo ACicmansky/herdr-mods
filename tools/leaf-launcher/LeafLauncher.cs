@@ -8,6 +8,12 @@ class Program
     [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
     static extern bool FreeConsole();
 
+    // ATTACH_PARENT_PROCESS: gives --selftest the caller's console, as a windowless exe has none.
+    [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+    static extern bool AttachConsole(int processId);
+
+    // Past this the log starts over; one previous copy is kept (leaf-launcher.1.log).
+    const long LogLimit = 1024 * 1024;
     static string logFile = Path.Combine(Path.GetTempPath(), "leaf-launcher.log");
 
     static void Log(string msg)
@@ -16,6 +22,7 @@ class Program
         {
             try
             {
+                Rotate();
                 using (var fs = new FileStream(logFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
                 using (var sw = new StreamWriter(fs))
                 {
@@ -27,11 +34,22 @@ class Program
         }
     }
 
-    static void Main(string[] args)
+    static void Rotate()
     {
+        var info = new FileInfo(logFile);
+        if (!info.Exists || info.Length <= LogLimit) return;
+        string previous = Path.Combine(Path.GetTempPath(), "leaf-launcher.1.log");
+        if (File.Exists(previous)) File.Delete(previous);
+        File.Move(logFile, previous);
+    }
+
+    static int Main(string[] args)
+    {
+        if (args.Length == 1 && args[0] == "--selftest") return SelfTest();
+
         FreeConsole();
 
-        if (args.Length == 0) return;
+        if (args.Length == 0) return 0;
         string raw = (args.Length == 1 ? args[0] : string.Join(" ", args)).Trim();
         raw = raw.Trim('"', '\'');
         Log("Main called with: " + raw);
@@ -43,6 +61,15 @@ class Program
                 raw = raw.Substring(8);
             else if (raw.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
                 raw = raw.Substring(7);
+
+            // A #fragment names lines (#L10-L20), not a file: leaf would reject the path.
+            // Split before unescaping, so a %23 in a name stays the literal # it is.
+            int hash = raw.IndexOf('#');
+            if (hash != -1)
+            {
+                Log("Stripped fragment: " + raw.Substring(hash + 1));
+                raw = raw.Substring(0, hash);
+            }
 
             raw = Uri.UnescapeDataString(raw);
             Log("Unescaped to: " + raw);
@@ -60,6 +87,7 @@ class Program
             Log("Main exception: " + ex.ToString());
             OpenInWindowsTerminal(raw);
         }
+        return 0;
     }
 
     static bool TryOpenInHerdr(string raw)
@@ -115,13 +143,14 @@ class Program
                 }
                 Log("targetPath: " + targetPath);
 
-                // Escape for argv JSON
+                // Escape for argv JSON. A name with a quote or backslash in it would not
+                // survive the command line: the tab goes unnamed instead.
                 string fileName = Path.GetFileName(targetPath.TrimEnd('/', '\\'));
                 string escapedPath = targetPath.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
                 ProcessStartInfo psiTab = new ProcessStartInfo();
                 psiTab.FileName = herdrPath;
-                if (!string.IsNullOrEmpty(fileName))
+                if (!string.IsNullOrEmpty(fileName) && fileName.IndexOf('"') == -1 && fileName.IndexOf('\\') == -1)
                 {
                     string escapedName = fileName.Replace("\\", "\\\\").Replace("\"", "\\\"");
                     psiTab.Arguments = string.Format("do tab.new --name \"{0}\" --argv \"[\\\"leaf\\\", \\\"{1}\\\"]\"", escapedName, escapedPath);
@@ -172,14 +201,14 @@ class Program
             int slash = p.IndexOf('/', "wsl.localhost/".Length);
             if (slash != -1)
                 return p.Substring(slash); // e.g. "/home/andrej/..."
-            return "/" + p.Substring("wsl.localhost/".Length);
+            return "/"; // just the distro: its root
         }
         if (p.StartsWith("wsl$/", StringComparison.OrdinalIgnoreCase))
         {
             int slash = p.IndexOf('/', "wsl$/".Length);
             if (slash != -1)
                 return p.Substring(slash);
-            return "/" + p.Substring("wsl$/".Length);
+            return "/";
         }
 
         // Handle C:/home/ or home/ -> /home/
@@ -192,13 +221,12 @@ class Program
         if (p.StartsWith("C:/mnt/c/", StringComparison.OrdinalIgnoreCase))
             return "/mnt/c/" + p.Substring("C:/mnt/c/".Length);
 
-        // Handle Windows drive: C:/... -> /mnt/c/...
-        if (p.Length >= 2 && p[1] == ':')
+        // Handle Windows drive: C:/... -> /mnt/c/... (the slash must follow the colon:
+        // "a:b.md" is a name with a colon in it, not drive a:)
+        if (p.Length >= 3 && p[1] == ':' && p[2] == '/')
         {
             char drive = char.ToLowerInvariant(p[0]);
-            string rest = p.Length > 2 ? p.Substring(2) : "";
-            if (!rest.StartsWith("/")) rest = "/" + rest;
-            return "/mnt/" + drive + rest;
+            return "/mnt/" + drive + p.Substring(2);
         }
 
         if (!p.StartsWith("/"))
@@ -259,5 +287,56 @@ class Program
         }
         psi.UseShellExecute = true;
         Process.Start(psi);
+    }
+
+    // --selftest: the path table, printed to the caller's console and logged. No tab is
+    // opened. Exit 0 when every row converts as written, 1 otherwise.
+    static int SelfTest()
+    {
+        try
+        {
+            AttachConsole(-1);
+            Console.SetOut(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
+        }
+        catch { }
+
+        // What reaches ToLinuxPath/ToWindowsPath: the URI without file:// and without its #fragment.
+        var rows = new[]
+        {
+            new { Wsl = true,  In = "wsl.localhost/Ubuntu/home/andrej/notes.md",  Want = "/home/andrej/notes.md" },
+            new { Wsl = true,  In = "wsl.localhost/Ubuntu",                       Want = "/" },
+            new { Wsl = true,  In = "wsl.localhost/Ubuntu/",                      Want = "/" },
+            new { Wsl = true,  In = "wsl$/Ubuntu/home/andrej/a b.md",             Want = "/home/andrej/a b.md" },
+            new { Wsl = true,  In = "home/andrej/notes.md",                       Want = "/home/andrej/notes.md" },
+            new { Wsl = true,  In = "C:/home/andrej/notes.md",                    Want = "/home/andrej/notes.md" },
+            new { Wsl = true,  In = "C:/mnt/c/Users/Andrej/notes.md",              Want = "/mnt/c/Users/Andrej/notes.md" },
+            new { Wsl = true,  In = "C:/Users/Andrej/notes.md",                   Want = "/mnt/c/Users/Andrej/notes.md" },
+            new { Wsl = true,  In = "c:/Users/Andrej/notes.md",                   Want = "/mnt/c/Users/Andrej/notes.md" },
+            new { Wsl = true,  In = "a:b.md",                                     Want = "/a:b.md" },
+            new { Wsl = true,  In = "C:notes.md",                                Want = "/C:notes.md" },
+            new { Wsl = true,  In = "tmp/x.md",                                   Want = "/tmp/x.md" },
+            new { Wsl = false, In = "C:/Users/Andrej/notes.md",                   Want = @"C:\Users\Andrej\notes.md" },
+            new { Wsl = false, In = "home/andrej/notes.md",                       Want = @"C:\home\andrej\notes.md" },
+            new { Wsl = false, In = "mnt/c/Users/Andrej/notes.md",                 Want = @"C:\Users\Andrej\notes.md" },
+            new { Wsl = false, In = "mnt/d/x.md",                                 Want = @"D:\x.md" },
+            new { Wsl = false, In = "wsl.localhost/Ubuntu/home/andrej/notes.md",   Want = @"\\wsl.localhost\Ubuntu\home\andrej\notes.md" },
+            new { Wsl = false, In = "wsl$/Ubuntu/home/andrej/notes.md",            Want = @"\\wsl$\Ubuntu\home\andrej\notes.md" },
+            new { Wsl = false, In = @"C:\Users\Andrej\notes.md",                Want = @"C:\Users\Andrej\notes.md" },
+        };
+
+        int failed = 0;
+        foreach (var row in rows)
+        {
+            string got = row.Wsl ? ToLinuxPath(row.In) : ToWindowsPath(row.In);
+            bool ok = got == row.Want;
+            if (!ok) failed++;
+            string line = string.Format("{0} {1}({2}) -> {3}{4}", ok ? "ok  " : "FAIL", row.Wsl ? "ToLinuxPath" : "ToWindowsPath", row.In, got, ok ? "" : "   want " + row.Want);
+            Console.WriteLine(line);
+            Log("selftest " + line);
+        }
+        string summary = failed == 0 ? "selftest passed (" + rows.Length + " rows)" : "selftest FAILED: " + failed + " of " + rows.Length + " rows";
+        Console.WriteLine(summary);
+        Log(summary);
+        return failed == 0 ? 0 : 1;
     }
 }
