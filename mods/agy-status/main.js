@@ -48,6 +48,8 @@ function statusColor(t, status) {
   return t.idle ?? t.dim;
 }
 
+const ROSTER_MAX_HEIGHT = 420;
+
 // An element id that keeps addresses such as "wsl/t4g" to safe characters.
 function safeId(value) {
   return String(value ?? "").replace(/[^a-zA-Z0-9_-]/g, "_");
@@ -168,7 +170,7 @@ export default class AgyStatus extends View {
   // One agent in the roster: status dot, task, age; a click focuses it.
   rosterRow(t, row) {
     const a = row.agent;
-    return h_flex().id(`roster-${safeId(a.address)}`).h(26).px(8).gap(8).items_center().rounded(6).cursor_pointer()
+    return h_flex().id(`roster-${safeId(a.address)}`).h(26).flex_none().px(8).gap(8).items_center().rounded(6).cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .tooltip(`Focus ${row.task || a.address}`)
       .on_click((_e, _cx) => {
@@ -184,31 +186,33 @@ export default class AgyStatus extends View {
   renderRoster(t, _cx) {
     const groups = groupAgents(agents(), terminals());
     const summary = summarizeAgents(agents(), terminals());
-    return v_flex().size_full().min_h(0).bg(t.popover).text_size(12).text_color(t.foreground)
+    const rowCount = groups.reduce((n, g) => n + g.rows.length, 0);
+    const height = Math.min(ROSTER_MAX_HEIGHT, 84 + (groups.length === 0 ? 52 : groups.length * 28 + rowCount * 26));
+    return v_flex().w_full().h(height).min_h(0).bg(t.popover).text_size(12).text_color(t.foreground)
       .child(
-        h_flex().items_center().justify_between().px(12).pt(10).pb(6)
+        h_flex().flex_none().items_center().justify_between().px(12).pt(10).pb(6)
           .child(
             h_flex().gap(7).items_center()
-              .child(div().size(7).rounded(4).bg(summary.needs > 0 ? t.blocked : t.dim))
+              .child(div().size(7).rounded(4).flex_none().bg(summary.needs > 0 ? t.blocked : t.dim))
               .child(div().font_semibold().text_size(12.5).child(`Agents · ${summary.total}`))
           )
-          .child(div().text_size(11).text_color(t.dim).child(`${summary.needs} needs you · ${summary.working} working`))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(`${summary.needs} needs you · ${summary.working} working`))
       )
       .child(
-        v_flex().id("roster-list").flex_1().min_h(0).px(6).overflow_y_scrollbar()
-          .when(groups.length === 0, (el) => el.child(div().py(16).text_color(t.dim).child("No agents right now.")))
+        v_flex().id("roster-list").flex_1().min_h(0).px(6).pb(6).overflow_y_scrollbar()
+          .when(groups.length === 0, (el) => el.child(div().flex_none().px(8).py(16).text_color(t.dim).child("No agents right now.")))
           .children(
             groups.flatMap((g) => [
-              div().px(8).pt(8).pb(2).text_size(10.5).font_semibold().text_color(t.muted).child(`${g.label} · ${g.rows.length}`),
+              div().flex_none().px(8).pt(8).pb(2).text_size(10.5).font_semibold().text_color(t.muted).child(`${g.label} · ${g.rows.length}`),
               ...g.rows.map((row) => this.rosterRow(t, row)),
             ])
           )
       )
       .child(
-        h_flex().items_center().justify_between().px(12).py(8).border_t(1).border_color(t.border)
+        h_flex().flex_none().items_center().justify_between().px(12).py(8).border_t(1).border_color(t.border)
           .child(div().text_size(11).text_color(t.dim).child("Click an agent to focus it"))
           .child(
-            div().id("roster-copy").px(7).py(2).rounded(5).bg(t.surface).border(1).border_color(t.border)
+            div().id("roster-copy").flex_none().px(7).py(2).rounded(5).bg(t.surface).border(1).border_color(t.border)
               .text_size(11).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
               .on_click((_e, cx) => cx.write_to_clipboard(rosterText(groupAgents(agents(), terminals()))))
               .child("Copy roster")
@@ -264,7 +268,7 @@ export default class AgyStatus extends View {
     const agentsSegment = h_flex().id("agents").gap(6).items_center().min_w(0).max_w(260).cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .tooltip(`Agents: ${summary.total} total · ${summary.needs} needs you · ${summary.working} working. Click for the roster.`)
-      .on_click(() => openOverlay({ mod: "agy-status", kind: "popup", width: 360, height: 420, props: { popup: "roster" } }))
+      .on_click(() => openOverlay({ mod: "agy-status", kind: "popup", width: 360, height: ROSTER_MAX_HEIGHT, props: { popup: "roster" } }))
       .child(div().size(6).rounded(3).flex_none().bg(summary.needs > 0 ? t.blocked : t.dim))
       .child(div().min_w(0).truncate().child(`${summary.total} agents`))
       .when(summary.needs > 0, (el) =>

@@ -174,6 +174,7 @@ async function main() {
   const plain = (value) => JSON.parse(json(value));
   // A top-level `const` lives in the script's lexical scope, not on the global.
   const CONFIRM_ABOVE = vm.runInContext("CONFIRM_ABOVE", context);
+  const MENU_MAX_HEIGHT = vm.runInContext("MENU_MAX_HEIGHT", context);
 
   // 1. Shortcut hints read like the shipped menu's (cherry-picked formatShortcut).
   for (const [keys, expected] of [
@@ -391,13 +392,15 @@ async function main() {
     const tree = collectNodes(menu.render(cx));
     const root = tree[0];
     assert.equal(root.elementId, "menu");
-    assert.ok("overflow_y_scrollbar" in root.props, "menu scrolls vertically for long theme lists");
-    assert.ok("max_h_full" in root.props, "menu height is bounded by popup viewport");
+    assert.equal("overflow_y_scrollbar" in root.props, false, "short menu sizes naturally without mounting a scrollbar");
+    assert.equal("h" in root.props, false, "short menu omits fixed pixel height");
+    assert.equal("max_h_full" in root.props, false, "popup does not rely on indefinite percentage max_h_full");
+    assert.equal("track_scroll" in root.props, false, "short menu does not track scroll");
     assert.equal(root.props.min_h, 0);
-    assert.ok("track_scroll" in root.props);
     const rows = tree.filter((n) => typeof n.elementId === "string" && n.elementId.startsWith("mi-"));
     assert.deepEqual(rows.map((r) => texts(r)[0]), ["Rename", "Copy space name", "Copy path", "Close"]);
     for (const row of rows) {
+      assert.ok("flex_none" in row.props, "menu rows keep fixed height");
       assert.equal(row._children[1].props.min_w, 0, "menu label shrinks inside fixed-height row");
       assert.ok("truncate" in row._children[1].props, "menu label truncates instead of wrapping");
       assert.equal(row._children[1].props.tooltip, texts(row)[0], "truncated menu label exposes full tooltip");
@@ -409,6 +412,7 @@ async function main() {
     // One rule above the first copy item and one above Close.
     const rules = tree.filter((n) => n.tag === "div" && n.props.h === 1 && "bg" in n.props);
     assert.equal(rules.length, 2);
+    for (const rule of rules) assert.ok("flex_none" in rule.props);
     assert.deepEqual(rows.map((r) => texts(r)[1]), ["⇧ F2", "", "", "Ctrl ⇧ W"], "pretty hints: rename and close are bound, copying is not");
 
     // The empty-list guard: no NaN, Esc still closes, Enter does nothing.
@@ -428,7 +432,7 @@ async function main() {
     } finally {
       context.items = originalItems;
     }
-    // With rows: down/up wrap, scroll selection into view, and Enter runs the highlighted item.
+    // On a short menu: down/up wrap without scrolling, and Enter runs the highlighted item.
     menu.at = 0;
     scrolledTo.length = 0;
     const wrapped = collectNodes(menu.render(cx));
@@ -436,10 +440,56 @@ async function main() {
     assert.equal(menu.at, 3, "up from the first row wraps to the last");
     wrapped[0].props.on_key_down({ key: "down" }, cx);
     assert.equal(menu.at, 0);
-    assert.deepEqual(scrolledTo, [3, 0], "arrow navigation reveals the highlighted row");
+    assert.deepEqual(scrolledTo, [], "short non-overflowing menu does not invoke scroll_to_item");
     runs.length = 0;
     wrapped[0].props.on_key_down({ key: "enter" }, cx);
     assert.deepEqual(runs, [["space.rename", { id: space.id }]]);
+
+    // Overflowing global theme list (>260px, e.g. 14 themes -> 16 items = 524px): explicit 260px scrolling viewport.
+    const manyThemes = [
+      ...Array.from({ length: 13 }, (_, idx) => ({ name: `theme-${String(idx + 1).padStart(2, "0")}`, light: false, colors: {} })),
+      { name: "win98", light: false, colors: {} },
+    ];
+    mockThemes = manyThemes;
+    mockProps = { tab: "global", target: {}, overlay: "ov-menu" };
+    menu.at = 0;
+    scrolledTo.length = 0;
+    runs.length = 0;
+    assert.equal(MENU_MAX_HEIGHT, 260);
+    assert.equal(context.menuContentHeight(context.items(mockProps, null)), 10 + 16 * 31 + 2 * 9);
+    const themeTree = collectNodes(menu.render(cx));
+    const themeRoot = themeTree[0];
+    assert.equal(themeRoot.props.h, 260, "overflowing theme menu sets definite pixel height capped at popup height");
+    assert.equal("max_h_full" in themeRoot.props, false);
+    assert.ok("overflow_y_scrollbar" in themeRoot.props, "overflowing theme menu enables vertical scrolling");
+    assert.ok("track_scroll" in themeRoot.props, "overflowing theme menu binds scroll handle");
+    const themeRows = themeTree.filter((n) => typeof n.elementId === "string" && n.elementId.startsWith("mi-"));
+    assert.equal(themeRows.length, 16);
+    assert.equal(texts(themeRows[15])[0], "● Theme: win98", "last alphabetical theme is rendered in scrollable list");
+    for (const wrapper of themeRoot._children) assert.ok("flex_none" in wrapper.props);
+    for (const row of themeRows) {
+      assert.ok("flex_none" in row.props);
+      assert.equal(row.props.h, 31);
+    }
+    themeRoot.props.on_key_down({ key: "up" }, cx);
+    assert.equal(menu.at, 15, "up wraps to last theme (win98)");
+    themeRoot.props.on_key_down({ key: "enter" }, cx);
+    assert.deepEqual(runs, [["app.theme", { name: "win98" }]]);
+    themeRoot.props.on_key_down({ key: "down" }, cx);
+    assert.equal(menu.at, 0);
+    assert.deepEqual(scrolledTo, [15, 0], "arrow navigation scrolls overflowing menu");
+
+    // Threshold boundary: 5 themes (7 items + 2 rules = 245px <= 260px) fits; 6 themes (8 items + 2 rules = 276px > 260px) scrolls.
+    mockThemes = manyThemes.slice(0, 5);
+    const fitsRoot = collectNodes(menu.render(cx))[0];
+    assert.equal("h" in fitsRoot.props, false);
+    assert.equal("overflow_y_scrollbar" in fitsRoot.props, false);
+    mockThemes = manyThemes.slice(0, 6);
+    const spillsRoot = collectNodes(menu.render(cx))[0];
+    assert.equal(spillsRoot.props.h, 260);
+    assert.ok("overflow_y_scrollbar" in spillsRoot.props);
+    mockThemes = themeList;
+    menu.at = 0;
   }
 
   // 7. choose(): copy items, the fleet cleanup with and without the ask, plain commands.
@@ -543,6 +593,88 @@ async function main() {
     // A singular ask for one tab.
     mockProps = { dialog: "close-finished", ids: ["tb-done"], overlay: "ov-dialog" };
     assert.ok(texts(collectNodes(dialog.render(dcx))[0]).includes("Close 1 finished tab?"));
+  }
+
+  // 7b. Stale-index protection: click and Enter execute the rendered item tuple rather than re-indexing live items().
+  {
+    const cx = makeCx();
+    const oneFinishedSpace = {
+      ...space,
+      tabs: [
+        { id: "tb-done", name: "1", status: "done", active: false },
+        { id: "tb-working", name: "2", status: "working", active: true },
+      ],
+    };
+    mockSpaces = [oneFinishedSpace, otherSpace];
+    mockProps = { tab: "tab", target: { id: "tb-working", space: space.id }, overlay: "ov-menu" };
+    menu.at = 2;
+    const tree = collectNodes(menu.render(cx));
+    const cleanupRow = rowByLabel(tree, "Close 1 finished tab in this space");
+    assert.equal(cleanupRow.elementId, "mi-2");
+
+    // Before click/Enter dispatches, the finished tab turns working so live index 2 shifts to Close (tb-working).
+    mockSpaces = [
+      {
+        ...space,
+        tabs: [
+          { id: "tb-done", name: "1", status: "working", active: false },
+          { id: "tb-working", name: "2", status: "working", active: true },
+        ],
+      },
+      otherSpace,
+    ];
+    runs.length = 0;
+    overlays.length = 0;
+    cleanupRow.props.on_click({}, cx);
+    assert.deepEqual(runs, [], "stale click on vanished closeFinished row must not execute shifted tab.close");
+    tree[0].props.on_key_down({ key: "enter" }, cx);
+    assert.deepEqual(runs, [], "stale Enter on vanished closeFinished row must not execute shifted tab.close");
+
+    // Same for >3 finished tabs turning working before click: no phantom confirmation dialog either.
+    const fourFinished = {
+      ...space,
+      tabs: [
+        { id: "tb-done", name: "1", status: "done", active: false },
+        { id: "tb-working", name: "2", status: "working", active: true },
+        { id: "tb-idle", name: "3", status: "idle", active: false },
+        { id: "tb-done-2", name: "6", status: "done", active: false },
+        { id: "tb-idle-2", name: "7", status: "idle", active: false },
+      ],
+    };
+    mockSpaces = [fourFinished, otherSpace];
+    const fourTree = collectNodes(menu.render(cx));
+    const fourCleanup = rowByLabel(fourTree, "Close 4 finished tabs in this space");
+    mockSpaces = [
+      { ...fourFinished, tabs: fourFinished.tabs.map((tab) => ({ ...tab, status: "working" })) },
+      otherSpace,
+    ];
+    runs.length = 0;
+    overlays.length = 0;
+    fourCleanup.props.on_click({}, cx);
+    assert.deepEqual(runs, []);
+    assert.deepEqual(overlays, [], "all finished tabs became working: no stale confirm dialog opens");
+
+    // Sibling space menu: async checkout flips menu.git to "linked" between render and click/Enter.
+    mockSpaces = [space, otherSpace];
+    mockProps = { tab: "space", target: { id: space.id }, overlay: "ov-menu" };
+    menu.git = null;
+    menu.at = 1;
+    const spaceTree = collectNodes(menu.render(cx));
+    const copyNameRow = rowByLabel(spaceTree, "Copy space name");
+    assert.equal(copyNameRow.elementId, "mi-1");
+    menu.git = "linked";
+    cx.clipboard.length = 0;
+    overlays.length = 0;
+    runs.length = 0;
+    copyNameRow.props.on_click({}, cx);
+    assert.deepEqual(cx.clipboard, ["herdr-mods"], "stale click runs rendered Copy space name, not shifted Remove worktree");
+    assert.deepEqual(overlays, []);
+    assert.deepEqual(runs, []);
+    spaceTree[0].props.on_key_down({ key: "enter" }, cx);
+    assert.deepEqual(cx.clipboard, ["herdr-mods", "herdr-mods"], "stale Enter runs rendered Copy space name");
+    assert.deepEqual(overlays, []);
+    menu.git = null;
+    menu.at = 0;
   }
 
   // 8. The tab menu renders the cleanup item with its rule, icon and no shortcut hint.

@@ -12,6 +12,7 @@ import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, 
 
 // More finished tabs than this to close at once: the person confirms first.
 export const CONFIRM_ABOVE = 3;
+export const MENU_MAX_HEIGHT = 260;
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -40,6 +41,13 @@ export function finishedTabs(space, paneList = panes(), agentList = agents()) {
   return ((space && space.tabs) || []).filter(
     (tab) => tab && (tab.status === "done" || tab.status === "idle") && !activeTabs.has(tab.id),
   );
+}
+
+function liveFinishedIds(ids) {
+  const paneList = panes();
+  const agentList = agents();
+  const live = new Set(spaces().flatMap((s) => finishedTabs(s, paneList, agentList)).map((tab) => tab.id).filter(Boolean));
+  return [...new Set(ids ?? [])].filter((id) => live.has(id));
 }
 
 export function closeFinishedLabel(count) {
@@ -136,6 +144,15 @@ export function separatorBefore(item, prev) {
   return cmd.endsWith(".close") || cmd === "app.help" || cmd === "closeFinished" || (cmd === "copy" && prev[1] !== "copy") || (cmd === "app.theme" && prev[1] !== "app.theme");
 }
 
+export function menuContentHeight(list) {
+  const rows = list ?? [];
+  let height = 10 + rows.length * 31;
+  for (let i = 1; i < rows.length; i++) {
+    if (separatorBefore(rows[i], rows[i - 1])) height += 9;
+  }
+  return height;
+}
+
 export function formatShortcut(keys, mac) {
   const labels = mac
     ? { control: "⌃", alt: "⌥", shift: "⇧", platform: "⌘", function: "Fn" }
@@ -212,25 +229,23 @@ export default class Menu extends View {
   // (The shipped `confirm` runs a single command, and no Herdr command closes
   // several tabs, so the ask is this mod's own dialog copy.)
   closeFinished(ids) {
-    if (ids.length > CONFIRM_ABOVE) {
-      openOverlay({ mod: "personal-menu", kind: "dialog", width: 440, height: 180, props: { dialog: "close-finished", count: ids.length, ids } });
+    const live = liveFinishedIds(ids);
+    if (!live.length) return;
+    if (live.length > CONFIRM_ABOVE) {
+      openOverlay({ mod: "personal-menu", kind: "dialog", width: 440, height: 180, props: { dialog: "close-finished", count: live.length, ids: live } });
       return;
     }
-    this.closeTabs(ids);
+    this.closeTabs(live);
   }
 
   closeTabs(ids) {
-    const paneList = panes();
-    const agentList = agents();
-    const live = new Set(spaces().flatMap((s) => finishedTabs(s, paneList, agentList)).map((tab) => tab.id).filter(Boolean));
     // No `confirmed`: closing a space's last tab still asks, as Herdr does.
-    for (const id of new Set(ids ?? [])) {
-      if (live.has(id)) run("tab.close", { id });
+    for (const id of liveFinishedIds(ids)) {
+      run("tab.close", { id });
     }
   }
 
-  choose(i, cx) {
-    const it = items(props(), this.git)[i];
+  choose(it, cx) {
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
@@ -243,24 +258,25 @@ export default class Menu extends View {
     const t = theme();
     if (props()?.dialog) return this.renderDialog(t);
     const list = items(props(), this.git);
+    const overflows = menuContentHeight(list) > MENU_MAX_HEIGHT;
     return v_flex()
       .id("menu")
       .track_focus(this.handle)
       .w_full()
-      .max_h_full()
       .min_h(0)
-      .overflow_y_scrollbar()
-      .when(Boolean(this.scroll), (el) => el.track_scroll(this.scroll))
+      .when(overflows, (el) =>
+        el.h(MENU_MAX_HEIGHT).overflow_y_scrollbar().when(Boolean(this.scroll), (s) => s.track_scroll(this.scroll)),
+      )
       .p(5)
       .bg(t.popover)
       .text_size(12.8)
       .on_key_down((e, cx) => {
         if (e.key === "escape") closeOverlay(props().overlay);
-        else if (e.key === "enter") this.choose(this.at, cx);
+        else if (e.key === "enter") this.choose(list[this.at], cx);
         else if (e.key === "down" || e.key === "up") {
           if (!list.length) return; // a stale target: nothing to move over (and no NaN from % 0)
           this.at = e.key === "down" ? (this.at + 1) % list.length : (this.at + list.length - 1) % list.length;
-          this.scroll?.scroll_to_item(this.at);
+          if (overflows) this.scroll?.scroll_to_item(this.at);
         } else return;
         cx.notify();
       })
@@ -268,10 +284,11 @@ export default class Menu extends View {
         list.map((it, i) =>
           v_flex()
             .flex_none()
-            .when(separatorBefore(it, list[i - 1]), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+            .when(separatorBefore(it, list[i - 1]), el => el.child(div().flex_none().mx(7).my(4).h(1).bg(t.border)))
             .child(h_flex()
             .id(`mi-${i}`)
             .h(31)
+            .flex_none()
             .px(8)
             .gap(9)
             .rounded(7)
@@ -280,7 +297,7 @@ export default class Menu extends View {
             .text_color(t.foreground)
             .when(i === this.at, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => this.choose(i, cx))
+            .on_click((_e, cx) => this.choose(it, cx))
             .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().min_w(0).truncate().tooltip(it[0]).child(it[0]))
             .child(div().flex_none().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),

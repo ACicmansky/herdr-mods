@@ -892,12 +892,26 @@ async function main() {
     assert.ok(texts(wideTree.find((n) => n.elementId === "agy-limits")).some((s) => /^\(\d+h \d+m\)$/.test(s)));
   }
 
-  // 16. The roster popup: groups in order, ages, click-to-focus, Copy roster.
+  // 16. The roster popup: groups in order, ages, click-to-focus, Copy roster, bounded height and flex_none rows.
   mockProps = { popup: "roster", overlay: "ov-roster" };
   {
     const cx = makeCx();
     const tree = collectNodes(statusBar.render(cx));
-    const all = texts(tree[0]);
+    const root = tree[0];
+    assert.equal("size_full" in root.props, false, "roster popup uses definite pixel height instead of indefinite size_full");
+    assert.ok("w_full" in root.props);
+    assert.equal(typeof root.props.h, "number");
+    assert.ok(root.props.h > 0 && root.props.h <= 420, "compact roster stays within popup height");
+    assert.ok("flex_none" in root._children[0].props, "roster header does not shrink");
+    assert.ok("flex_none" in root._children[2].props, "roster footer stays pinned");
+    const listEl = tree.find((n) => n.elementId === "roster-list");
+    assert.ok(listEl, "the roster scrolls");
+    assert.ok("flex_1" in listEl.props && listEl.props.min_h === 0 && "overflow_y_scrollbar" in listEl.props);
+    for (const child of listEl._children) {
+      assert.ok("flex_none" in child.props, "roster group headers and rows hold fixed height inside scroll list");
+    }
+
+    const all = texts(root);
     assert.ok(all.includes("Agents · 4"), "the header counts every agent");
     assert.ok(all.some((s) => /^1 needs you · 2 working$/.test(s)));
     const headers = all.filter((s) => /^(needs you|working|done|idle) · \d+$/.test(s));
@@ -914,6 +928,10 @@ async function main() {
         ["roster-wsl_t-done", "wsl/t-done", "", "#98c379"],
       ],
     );
+    for (const row of rows) {
+      assert.equal(row.props.h, 26);
+      assert.ok("flex_none" in row.props);
+    }
     assert.match(rows[0].props.tooltip, /Focus fix-tests/);
     assert.match(rows[2].props.tooltip, /Focus wsl\/t4g/, "an unnamed agent shows its address");
     rows[0].props.on_click({}, cx);
@@ -922,6 +940,7 @@ async function main() {
 
     const copy = tree.find((n) => n.elementId === "roster-copy");
     assert.ok(copy && texts(copy).includes("Copy roster"));
+    assert.ok("flex_none" in copy.props);
     copy.props.on_click({}, cx);
     assert.deepEqual(cx.clipboard[0].split("\n"), [
       "blocked  fix-tests  10m",
@@ -929,13 +948,36 @@ async function main() {
       "working  (unnamed)  2h",
       "done  (unnamed)",
     ]);
-    assert.equal(tree.some((n) => n.elementId === "roster-list"), true, "the roster scrolls");
+  }
+  // A large fleet clamps the roster popup to 420px so the list scrolls and Copy roster stays visible.
+  {
+    const agentsBefore = mockAgents;
+    const statuses = ["blocked", "working", "done", "idle"];
+    mockAgents = Array.from({ length: 20 }, (_, i) => ({
+      address: `wsl/t-big-${i}`,
+      tab_name: `agent-${i}`,
+      status: statuses[i % statuses.length],
+      since: Date.now() - (i + 1) * 60_000,
+    }));
+    const tree = collectNodes(statusBar.render(makeCx()));
+    const root = tree[0];
+    assert.equal(root.props.h, 420, "overflowing roster clamps to definite 420px popup height");
+    assert.equal("size_full" in root.props, false);
+    assert.ok("flex_none" in root._children[0].props);
+    assert.ok("flex_none" in root._children[2].props);
+    const listEl = tree.find((n) => n.elementId === "roster-list");
+    assert.ok("flex_1" in listEl.props && listEl.props.min_h === 0 && "overflow_y_scrollbar" in listEl.props);
+    assert.equal(listEl._children.length, 24, "4 group headers + 20 rows");
+    for (const child of listEl._children) assert.ok("flex_none" in child.props);
+    assert.ok(tree.some((n) => n.elementId === "roster-copy"));
+    mockAgents = agentsBefore;
   }
   // An empty fleet shows a hint rather than an empty popup.
   {
     const agentsBefore = mockAgents;
     mockAgents = [];
     const tree = collectNodes(statusBar.render(makeCx()));
+    assert.ok(tree[0].props.h > 0 && tree[0].props.h <= 420);
     assert.ok(texts(tree[0]).includes("Agents · 0"));
     assert.ok(texts(tree[0]).includes("No agents right now."));
     mockAgents = agentsBefore;
