@@ -675,6 +675,48 @@ async function main() {
     assert.deepEqual(overlays, []);
     menu.git = null;
     menu.at = 0;
+
+    // Across-frame list shrink: cursor at the last row stays clamped in bounds on re-render.
+    mockSpaces = [oneFinishedSpace, otherSpace];
+    mockProps = { tab: "tab", target: { id: "tb-working", space: space.id }, overlay: "ov-menu" };
+    menu.at = 0;
+    collectNodes(menu.render(cx))[0].props.on_key_down({ key: "up" }, cx);
+    assert.equal(menu.at, 3, "up from 0 highlights Close at index 3");
+    mockSpaces = [
+      {
+        ...space,
+        tabs: [
+          { id: "tb-done", name: "1", status: "working", active: false },
+          { id: "tb-working", name: "2", status: "working", active: true },
+        ],
+      },
+      otherSpace,
+    ];
+    const shrunkTree = collectNodes(menu.render(cx));
+    assert.equal(menu.at, 2, "cursor clamps to new last index when live list shrinks");
+    const shrunkRows = shrunkTree.filter((n) => typeof n.elementId === "string" && n.elementId.startsWith("mi-"));
+    assert.equal(shrunkRows.length, 3);
+    assert.equal(shrunkRows[2].props.bg, "#333", "clamped last row (Close) stays highlighted");
+    assert.equal("bg" in shrunkRows[0].props, false);
+    assert.equal("bg" in shrunkRows[1].props, false);
+    shrunkTree[0].props.on_key_down({ key: "down" }, cx);
+    assert.equal(menu.at, 0, "down from clamped last row wraps to row 0 (Rename), not row 1");
+    menu.at = 3;
+    const shrunkEnterTree = collectNodes(menu.render(cx));
+    assert.equal(menu.at, 2);
+    runs.length = 0;
+    shrunkEnterTree[0].props.on_key_down({ key: "enter" }, cx);
+    assert.deepEqual(runs, [["tab.close", { id: "tb-working" }]], "Enter activates clamped Close row instead of silently no-oping");
+    const savedItems = context.items;
+    context.items = () => [];
+    try {
+      menu.render(cx);
+      assert.equal(menu.at, 0, "cursor resets to 0 when list shrinks to empty");
+    } finally {
+      context.items = savedItems;
+    }
+    mockSpaces = [space, otherSpace];
+    menu.at = 0;
   }
 
   // 8. The tab menu renders the cleanup item with its rule, icon and no shortcut hint.

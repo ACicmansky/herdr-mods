@@ -258,6 +258,7 @@ export default class Menu extends View {
     const t = theme();
     if (props()?.dialog) return this.renderDialog(t);
     const list = items(props(), this.git);
+    this.at = list.length ? Math.min(this.at, list.length - 1) : 0;
     const overflows = menuContentHeight(list) > MENU_MAX_HEIGHT;
     return v_flex()
       .id("menu")
