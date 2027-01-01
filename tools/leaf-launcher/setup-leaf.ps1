@@ -1,4 +1,4 @@
-# setup-leaf.ps1 - Compiles LeafLauncher and registers it as the default .md viewer for Herdr
+# setup-leaf.ps1 - Compiles LeafLauncher and registers it for Windows Explorer and OS .md opens (layouts route .md links inside Herdr to mods/file-viewer/)
 
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
@@ -97,4 +97,4 @@ if ($wslDistro) {
     Write-Host "      No WSL installation detected (skipping WSL checks)." -ForegroundColor Gray
 }
 
-Write-Host "`n=== Setup Complete! Clicking .md links in Herdr will now open in Leaf ===" -ForegroundColor Cyan
+Write-Host "`n=== Setup Complete! Windows Explorer and OS .md opens will launch Leaf in Herdr (layouts route in-app .md links to mods/file-viewer/) ===" -ForegroundColor Cyan
