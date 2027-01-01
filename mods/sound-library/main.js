@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, InputState, Input } from "gpui-base";
-import { hc, run, theme, themes, fonts, updates, telemetry, settings, layouts, shared, appHome, readTextFile, writeTextFile, playSound, props, closeOverlay, window } from "herdr";
+import { hc, run, theme, themes, fonts, updates, telemetry, settings, layouts, shared, appHome, readTextFile, writeTextFile, playSound, props, closeOverlay, window, checking } from "herdr";
 import SoundLibrary from "./sounds.js";
 
 const I = (name) => `mods/sound-library/${name}.svg`;
@@ -58,6 +58,7 @@ export default class Settings extends View {
     this.machineNotice = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
+    if (checking?.()) return; // a check only renders: the loads and timers below would be left stranded
     cx.spawn(async (cx) => {
       await this.load();
       if (this.section === "machines") await this.loadMachines();

@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 
 class Program
 {
@@ -38,14 +39,29 @@ class Program
 
         try
         {
-            // 1. Unescape URI and clean slashes
-            if (raw.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
-                raw = raw.Substring(8);
-            else if (raw.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
-                raw = raw.Substring(7);
+            if (raw.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+            {
+                if (raw.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+                {
+                    raw = raw.Substring(8);
+                }
+                else
+                {
+                    raw = raw.Substring(7);
+                    if (raw.StartsWith("localhost/", StringComparison.OrdinalIgnoreCase))
+                        raw = raw.Substring("localhost/".Length);
+                }
 
-            raw = Uri.UnescapeDataString(raw);
-            Log("Unescaped to: " + raw);
+                int hash = raw.IndexOf('#');
+                if (hash != -1)
+                {
+                    Log("Stripped fragment: " + raw.Substring(hash + 1));
+                    raw = raw.Substring(0, hash);
+                }
+
+                raw = Uri.UnescapeDataString(raw);
+                Log("Unescaped to: " + raw);
+            }
 
             // Try opening inside Herdr as a new tab first
             bool openedInHerdr = TryOpenInHerdr(raw);
@@ -115,20 +131,18 @@ class Program
                 }
                 Log("targetPath: " + targetPath);
 
-                // Escape for argv JSON
-                string fileName = Path.GetFileName(targetPath.TrimEnd('/', '\\'));
-                string escapedPath = targetPath.Replace("\\", "\\\\").Replace("\"", "\\\"");
+                string fileName = ExtractFileName(targetPath);
+                string argvJson = "[\"leaf\", " + JsonString(targetPath) + "]";
 
                 ProcessStartInfo psiTab = new ProcessStartInfo();
                 psiTab.FileName = herdrPath;
                 if (!string.IsNullOrEmpty(fileName))
                 {
-                    string escapedName = fileName.Replace("\\", "\\\\").Replace("\"", "\\\"");
-                    psiTab.Arguments = string.Format("do tab.new --name \"{0}\" --argv \"[\\\"leaf\\\", \\\"{1}\\\"]\"", escapedName, escapedPath);
+                    psiTab.Arguments = string.Format("do tab.new --name {0} --argv {1}", QuoteArg(fileName), QuoteArg(argvJson));
                 }
                 else
                 {
-                    psiTab.Arguments = string.Format("do tab.new --argv \"[\\\"leaf\\\", \\\"{0}\\\"]\"", escapedPath);
+                    psiTab.Arguments = string.Format("do tab.new --argv {0}", QuoteArg(argvJson));
                 }
                 psiTab.UseShellExecute = false;
                 psiTab.RedirectStandardOutput = true;
@@ -172,14 +186,14 @@ class Program
             int slash = p.IndexOf('/', "wsl.localhost/".Length);
             if (slash != -1)
                 return p.Substring(slash); // e.g. "/home/andrej/..."
-            return "/" + p.Substring("wsl.localhost/".Length);
+            return "/"; // just the distro: its root
         }
         if (p.StartsWith("wsl$/", StringComparison.OrdinalIgnoreCase))
         {
             int slash = p.IndexOf('/', "wsl$/".Length);
             if (slash != -1)
                 return p.Substring(slash);
-            return "/" + p.Substring("wsl$/".Length);
+            return "/";
         }
 
         // Handle C:/home/ or home/ -> /home/
@@ -192,13 +206,12 @@ class Program
         if (p.StartsWith("C:/mnt/c/", StringComparison.OrdinalIgnoreCase))
             return "/mnt/c/" + p.Substring("C:/mnt/c/".Length);
 
-        // Handle Windows drive: C:/... -> /mnt/c/...
-        if (p.Length >= 2 && p[1] == ':')
+        // Handle Windows drive: C:/... -> /mnt/c/... (the slash must follow the colon:
+        // "a:b.md" is a name with a colon in it, not drive a:)
+        if (p.Length >= 3 && IsAsciiLetter(p[0]) && p[1] == ':' && p[2] == '/')
         {
             char drive = char.ToLowerInvariant(p[0]);
-            string rest = p.Length > 2 ? p.Substring(2) : "";
-            if (!rest.StartsWith("/")) rest = "/" + rest;
-            return "/mnt/" + drive + rest;
+            return "/mnt/" + drive + p.Substring(2);
         }
 
         if (!p.StartsWith("/"))
@@ -223,13 +236,87 @@ class Program
         if (p.StartsWith("mnt\\c\\", StringComparison.OrdinalIgnoreCase))
             return @"C:\" + p.Substring(6);
 
-        if (p.Length >= 5 && p.StartsWith("mnt\\", StringComparison.OrdinalIgnoreCase) && p[5] == '\\')
+        if (p.Length >= 6 && p.StartsWith("mnt\\", StringComparison.OrdinalIgnoreCase) && IsAsciiLetter(p[4]) && p[5] == '\\')
         {
             char drive = char.ToUpperInvariant(p[4]);
             return drive + @":\" + p.Substring(6);
         }
 
         return p;
+    }
+
+    static bool IsAsciiLetter(char c)
+    {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    }
+
+    static string ExtractFileName(string path)
+    {
+        string trimmed = path.TrimEnd('/', '\\');
+        if (trimmed.Length == 2 && IsAsciiLetter(trimmed[0]) && trimmed[1] == ':')
+            return "";
+        int sep = trimmed.LastIndexOfAny(new[] { '/', '\\' });
+        return sep >= 0 ? trimmed.Substring(sep + 1) : trimmed;
+    }
+
+    static string JsonString(string s)
+    {
+        var sb = new StringBuilder();
+        sb.Append('"');
+        foreach (char c in s)
+        {
+            switch (c)
+            {
+                case '"': sb.Append("\\\""); break;
+                case '\\': sb.Append("\\\\"); break;
+                case '\b': sb.Append("\\b"); break;
+                case '\f': sb.Append("\\f"); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                default:
+                    if (c < 0x20)
+                        sb.AppendFormat("\\u{0:x4}", (int)c);
+                    else
+                        sb.Append(c);
+                    break;
+            }
+        }
+        sb.Append('"');
+        return sb.ToString();
+    }
+
+    static string QuoteArg(string arg)
+    {
+        var sb = new StringBuilder();
+        sb.Append('"');
+        int backslashes = 0;
+        foreach (char c in arg)
+        {
+            if (c == '\\')
+            {
+                backslashes++;
+            }
+            else if (c == '"')
+            {
+                sb.Append('\\', backslashes * 2 + 1);
+                sb.Append('"');
+                backslashes = 0;
+            }
+            else
+            {
+                if (backslashes > 0)
+                {
+                    sb.Append('\\', backslashes);
+                    backslashes = 0;
+                }
+                sb.Append(c);
+            }
+        }
+        if (backslashes > 0)
+            sb.Append('\\', backslashes * 2);
+        sb.Append('"');
+        return sb.ToString();
     }
 
     static void OpenInWindowsTerminal(string raw)
@@ -250,12 +337,12 @@ class Program
         if (File.Exists(wtPath))
         {
             psi.FileName = wtPath;
-            psi.Arguments = string.Format("--title leaf \"{0}\" \"{1}\"", leafPath, winPath);
+            psi.Arguments = string.Format("--title leaf {0} {1}", QuoteArg(leafPath), QuoteArg(winPath));
         }
         else
         {
             psi.FileName = leafPath;
-            psi.Arguments = string.Format("\"{0}\"", winPath);
+            psi.Arguments = QuoteArg(winPath);
         }
         psi.UseShellExecute = true;
         Process.Start(psi);

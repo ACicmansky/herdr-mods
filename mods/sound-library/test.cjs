@@ -1,16 +1,20 @@
-// Run with: node mods\sound-library\test.cjs
+// Run with: node mods/sound-library/test.cjs (any node; the PowerShell block runs only on Windows)
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const { execFileSync, spawnSync } = require("node:child_process");
 const path = require("node:path");
 
+// The app folder as on Windows, so paths behave the same whichever platform runs this.
+const APP_HOME = "C:\\Users\\me\\.config\\herdr-app";
+
 async function main() {
   let text = JSON.stringify({ zoom: 1.2, sounds: { enabled: false, blocked: "keep.mp3" } });
   let stale = false;
   const context = {
     View: class {},
-    appHome: () => __dirname,
+    checking: () => false,
+    appHome: () => APP_HOME,
     readTextFile: async () => text,
     writeTextFile: async (_path, next, expected) => {
       if (stale || text !== expected) throw Error("stale snapshot");
@@ -22,7 +26,9 @@ async function main() {
     .replace(/^import .*;\r?$/gm, "")
     .replace("export default class SoundLibrary", "globalThis.SoundLibrary = class SoundLibrary"), context);
   const library = new context.SoundLibrary();
-  assert.equal(library.soundKey("audio\\test.mp3"), library.soundKey(`${__dirname}\\audio\\TEST.mp3`));
+  // Relative paths resolve against appHome(); comparisons ignore case and slash direction.
+  assert.equal(library.soundKey("audio\\test.mp3"), library.soundKey(`${APP_HOME}\\audio\\TEST.mp3`));
+  assert.equal(library.soundKey(`${APP_HOME}/audio/test.mp3`), library.soundKey("AUDIO\\Test.mp3"));
   await library.update(s => { s.done = "new.mp3"; });
   assert.deepEqual(JSON.parse(text), {
     zoom: 1.2, sounds: { enabled: false, blocked: "keep.mp3", done: "new.mp3" }
@@ -56,13 +62,16 @@ async function main() {
   assert.equal(helperCalls, 0);
 
   let finishImport;
-  context.exec = () => new Promise(resolve => { finishImport = resolve; });
+  let importArgs;
+  context.exec = (_bin, args) => { importArgs = [...args]; return new Promise(resolve => { finishImport = resolve; }); }
   const existingItems = library.items;
   const importTasks = [];
   library.add({ notify() {}, spawn(action) { importTasks.push(action(this)); } });
   assert.equal(library.importing, true);
   assert.equal(library.busy, false);
   assert.equal(library.items, existingItems, "Import must keep the existing list visible.");
+  // The policy flag: under RemoteSigned an unsigned script on a network path is refused.
+  assert.deepEqual(importArgs, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", `${APP_HOME}\\mods\\sound-library\\library.ps1`, "-Action", "import", "-PathsJson", "[]"]);
   finishImport({ code: 0, stdout: JSON.stringify([{ name: "Added", path: "added.mp3" }]) });
   await Promise.all(importTasks);
   assert.equal(library.importing, false);
@@ -84,6 +93,25 @@ async function main() {
   });
   assert.equal(personalSettings.section, "alerts");
   assert.equal(personalSettings.soundLibrary, retained);
+
+  // During `herdr-app check` nothing may start that would be left behind: no task, no timer.
+  context.checking = () => true;
+  const before = tasks.length;
+  const checkedLibrary = new context.SoundLibrary();
+  checkedLibrary.init({}, loadContext);
+  assert.equal(tasks.length, before, "a checked library starts no task");
+  const started = [];
+  const checkedSettings = new context.Settings();
+  checkedSettings.init({}, {
+    new: view => retained,
+    focus_handle: () => ({ focus() {} }),
+    spawn: action => started.push(action),
+    timer: { every: (...args) => started.push(args) }
+  });
+  assert.equal(started.length, 0, "a checked Settings starts no task and no timer");
+  assert.equal(checkedSettings.section, "alerts", "its state is still set up");
+  assert.ok(checkedSettings.handle && checkedSettings.fontInput);
+  context.checking = undefined;
 
   const errors = [];
   context.notify = error => errors.push(error);
@@ -180,8 +208,14 @@ async function main() {
   assert.equal(coldChrome.syncedVolume, true);
   assert.equal(coldChrome.volume, 64);
 
+  if (process.platform !== "win32") {
+    console.log("Sound library checks passed (PowerShell checks skipped: not Windows).");
+    return;
+  }
+
+  // PowerShell helpers run with the policy bypassed (see the import check above).
   const script = path.join(__dirname, "library.ps1");
-  const args = ["-NoProfile", "-File", script];
+  const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script];
   const items = JSON.parse(execFileSync("powershell.exe", args, { encoding: "utf8" }).replace(/^\uFEFF/, ""));
   const unchanged = JSON.parse(execFileSync("powershell.exe", [...args, "-Action", "remove", "-PathsJson", "[]"],
     { encoding: "utf8" }).replace(/^\uFEFF/, ""));

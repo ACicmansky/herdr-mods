@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { readdir, unlink } from "fs/promises";
-import { appHome, exec, readTextFile, writeTextFile, playSound, theme, settings } from "herdr";
+import { appHome, exec, readTextFile, writeTextFile, playSound, theme, settings, checking } from "herdr";
 
 export default class SoundLibrary extends View {
   init(_props, cx) {
@@ -11,6 +11,7 @@ export default class SoundLibrary extends View {
     this.error = "";
     this.removing = null;
     this.loading = true;
+    if (checking?.()) return; // a check only renders: this read would leave a task behind
     cx.spawn(async (cx) => {
       try { await this.library("list"); }
       catch (error) { this.error = error.message ?? String(error); }
@@ -38,7 +39,7 @@ export default class SoundLibrary extends View {
       return;
     }
     const result = await exec("powershell.exe", [
-      "-NoProfile", "-STA", "-File", `${appHome()}\\mods\\sound-library\\library.ps1`,
+      "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", `${appHome()}\\mods\\sound-library\\library.ps1`,
       "-Action", action, "-PathsJson", JSON.stringify(paths)
     ], { timeout: 600000 });
     if (result.code !== 0) throw new Error(result.stderr.trim() || "Sound library operation failed.");

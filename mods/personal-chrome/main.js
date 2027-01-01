@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Slider, SliderTrack, SliderIndicator, SliderThumb, SliderState } from "gpui-base";
-import { theme, run, props, window, shared, setShared, updates, layout, settings, appHome, readTextFile, writeTextFile, notify, exec, playSound } from "herdr";
+import { theme, run, props, window, shared, setShared, updates, layout, settings, appHome, readTextFile, writeTextFile, notify, exec, playSound, checking } from "herdr";
 
 const clampVolume = (value) => {
   const n = Number(value);
@@ -47,6 +47,7 @@ export default class WorkspaceChrome extends View {
       setShared("sounds.volume", level);
       this.applyVolume(level, cx);
     });
+    if (checking?.()) return; // a check only renders: the sync below would leave tasks behind
     if (props()?.footer && window()?.platform === "windows") {
       this.syncVolume(cx);
     } else {

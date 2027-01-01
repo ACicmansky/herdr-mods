@@ -1,0 +1,4 @@
+# One line-ending convention in every checkout, so WSL and Windows stop showing CR-only diffs.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.mp3 binary
