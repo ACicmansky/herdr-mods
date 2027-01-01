@@ -12,8 +12,11 @@ const SYNTAX = { keyword: "ansi5", string: "ansi2", comment: "dim", function: "a
 
 export default class Viewer extends View {
   init(_props, cx) {
-    this.file = null; // the path being shown (or last asked for)
     this.path = null;
+    this.machine = null;
+    this.line = null;
+    this.end = null;
+    this.markdown = false;
     this.text = "";
     this.code = null;
     this.error = null;
@@ -27,8 +30,8 @@ export default class Viewer extends View {
   // What to show comes from props(): given with tab.new, or a moment after init on a cold restart.
   load(cx) {
     const { path, line = null, end = null, machine = null } = props() ?? {};
-    if (!path || path === this.file) return;
-    this.file = this.path = path;
+    if (!path || (path === this.path && machine === this.machine)) return;
+    this.path = path;
     this.machine = machine;
     this.line = line;
     this.end = end;
@@ -37,15 +40,19 @@ export default class Viewer extends View {
     this.code?.release();
     this.code = null;
     this.error = null;
+    this.copied = false;
     this.showed = null;
     cx.spawn(async (cx) => {
       try {
         const text = await readTextFile(path, { on: machine });
-        if (this.path !== path) return;
+        if (this.path !== path || this.machine !== machine) return;
         if (text === null) this.error = "Not found";
         else if (text.includes("\0")) this.error = "Binary file · no text preview";
         else this.set(text);
-      } catch (error) { this.error = error.message ?? String(error); }
+      } catch (error) {
+        if (this.path !== path || this.machine !== machine) return;
+        this.error = error.message ?? String(error);
+      }
       cx.notify();
     });
   }
@@ -60,14 +67,15 @@ export default class Viewer extends View {
 
   render(cx) {
     const t = theme();
-    const wanted = props()?.path;
-    if (wanted && wanted !== this.file) this.load(cx);
+    const wanted = props();
+    if (wanted?.path && (wanted.path !== this.path || (wanted.machine ?? null) !== this.machine)) this.load(cx);
     // A link clicked again (link.js) moves the highlight in the tab already showing the file.
     const jump = shared("file-viewer.jump");
-    if (jump?.path === this.path && jump.at !== this.jumpAt) {
+    if (this.path && jump?.path === this.path && (jump.machine ?? null) === (this.machine ?? null) && jump.at !== this.jumpAt) {
       this.jumpAt = jump.at;
       this.line = jump.line;
       this.end = jump.end;
+      this.showed = null;
     }
     const range = this.line ? lineRangeToOffsets(this.text, this.line, this.end) : null;
     if (this.code && range && this.showed !== `${range.start}:${range.end}`) {

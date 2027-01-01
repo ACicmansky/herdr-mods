@@ -70,17 +70,33 @@ async function main() {
   assert.equal(languageFor("/x/a.MD"), "md");
   assert.equal(languageFor("/x/a.rs"), "rs");
   assert.equal(languageFor("/x/Makefile"), "txt");
+  assert.equal(languageFor("/home/andrej/.config/Makefile"), "txt");
+  assert.equal(languageFor("C:\\Users\\Andrej\\.config\\herdr-app\\Makefile"), "txt");
+  assert.equal(languageFor("C:\\Users\\Andrej\\notes.md"), "md");
+  assert.equal(languageFor("/home/andrej/.gitignore"), "txt");
   assert.equal(languageFor(null), "txt");
 
   // handleLink
   const calls = { reads: [], runs: [], shared: {}, notices: [] };
-  let files = { "/home/a/b.rs": "x\ny\nz\n", "/home/a/notes.md": "# t\n" };
+  let files = {
+    "/home/a/b.rs": "x\ny\nz\n",
+    "/home/a/notes.md": "# t\n",
+    "/home/a/C# guide.md": "# C#\n",
+    "/home/a/sub/c.rs": "1\n2\n3\n",
+    "C:\\Users\\Andrej\\notes.md": "# win\n",
+  };
+  let readErrors = { "/home/a/huge.log": new Error("file exceeds 1 MiB") };
   let tabs = [{ id: "t1" }];
+  let nextTabId = 2;
   Object.assign(link, {
-    readTextFile: async (p, options) => { calls.reads.push([p, options]); return p in files ? files[p] : null; },
+    readTextFile: async (p, options) => {
+      calls.reads.push([p, options]);
+      if (p in readErrors) throw readErrors[p];
+      return p in files ? files[p] : null;
+    },
     run: (name, args) => {
       calls.runs.push([name, args]);
-      if (name === "tab.new") tabs = [...tabs, { id: `t${tabs.length + 1}` }];
+      if (name === "tab.new") tabs = [...tabs, { id: `t${nextTabId++}` }];
     },
     shared: (k) => calls.shared[k],
     setShared: (k, v) => { calls.shared[k] = plain(v); },
@@ -92,36 +108,67 @@ async function main() {
   const lastRun = () => calls.runs.at(-1);
 
   assert.equal(await link.handleLink({ link: { kind: "url", raw: "https://herdr.dev", url: "https://herdr.dev" }, source }), "pass");
-  assert.equal(await link.handleLink(file("file:///home/a/none.rs#L2", "/home/a/none.rs")), "pass", "a missing file: nothing opened");
-  assert.equal(await link.handleLink(file("file:///home/a/none.rs", null)), "pass", "no path (remote or unresolved)");
-  assert.deepEqual(calls.notices.map((n) => n.title), ["Not found", "Not found"]);
+  assert.equal(await link.handleLink(file("file:///home/a/none.rs#L2", null)), "pass", "a missing file URI: nothing opened");
+  assert.equal(await link.handleLink(file("file://other-host/share/a.md", null)), "pass", "unknown non-local host: silent pass");
+  assert.equal(await link.handleLink({ link: { kind: "file", raw: "sub/c.rs:2", path: null, line: 2 }, source: { ...source, machine: "box", cwd: null } }), "pass", "unresolved remote relative path: silent pass");
+  assert.deepEqual(calls.notices.map((n) => n.title), ["Not found"], "only an attempted missing read toasts Not found");
+  assert.equal(calls.reads.length, 1);
   assert.equal(calls.runs.length, 0);
 
-  assert.equal(await link.handleLink(file("file://wsl.localhost/Ubuntu/home/a/b.rs#L2", "/home/a/b.rs")), "handled");
+  // readTextFile rejections (>1 MiB, non-UTF-8, unreachable machine) pass cleanly instead of rejecting.
+  assert.equal(await link.handleLink(file("file:///home/a/huge.log", "/home/a/huge.log")), "pass");
+  assert.equal(calls.notices.at(-1).level, "warning");
+  assert.equal(calls.notices.at(-1).body, "file exceeds 1 MiB");
+  assert.equal(calls.runs.length, 0);
+
+  // Per Herdr LinkClick contract, file://wsl.localhost/<distro>/... and file://wsl$/<distro>/... arrive with link.path === null.
+  assert.equal(await link.handleLink(file("file://wsl.localhost/Ubuntu/home/a/b.rs#L2", null)), "handled");
   assert.deepEqual(plain(calls.reads.at(-1)), ["/home/a/b.rs", { on: null }]);
   assert.deepEqual(plain(lastRun()), ["tab.new", { name: "b.rs", space: "s1", mod: "file-viewer", props: { path: "/home/a/b.rs", line: 2, end: null, machine: null } }]);
-  assert.deepEqual(plain(calls.shared["file-viewer.open"]), { "/home/a/b.rs": "t2" }, "the new tab is remembered");
+  const localKey = JSON.stringify([null, "/home/a/b.rs"]);
+  assert.deepEqual(plain(calls.shared["file-viewer.open"]), { [localKey]: "t2" }, "the new tab is remembered by [machine, path]");
 
   calls.runs.length = 0;
-  assert.equal(await link.handleLink(file("file://wsl.localhost/Ubuntu/home/a/b.rs#L1-L2", "/home/a/b.rs#L1-L2")), "handled");
-  assert.deepEqual(plain(calls.reads.at(-1)), ["/home/a/b.rs", { on: null }], "a fragment kept on the path is stripped");
+  assert.equal(await link.handleLink(file("file://wsl.localhost/Ubuntu/home/a/b.rs#L1-L2", null)), "handled");
+  assert.deepEqual(plain(calls.reads.at(-1)), ["/home/a/b.rs", { on: null }]);
   assert.deepEqual(plain(calls.runs), [["tab.select", { id: "t2" }]], "the open tab is selected, not a second one");
   const jump = calls.shared["file-viewer.jump"];
-  assert.deepEqual([jump.path, jump.line, jump.end], ["/home/a/b.rs", 1, 2]);
+  assert.deepEqual([jump.machine, jump.path, jump.line, jump.end], [null, "/home/a/b.rs", 1, 2]);
   assert.equal(typeof jump.at, "number");
+
+  // file://wsl$/<distro>/... splits #fragment before percent-decoding so %23 stays literal #.
+  assert.equal(await link.handleLink(file("file://wsl$/Ubuntu/home/a/C%23%20guide.md#L1", null)), "handled");
+  assert.deepEqual(plain(calls.reads.at(-1)), ["/home/a/C# guide.md", { on: null }]);
+  assert.equal(lastRun()[1].name, "C# guide.md");
+
+  // Windows path tab title uses basename after backslash.
+  assert.equal(await link.handleLink(file("file:///C:/Users/Andrej/notes.md", "C:\\Users\\Andrej\\notes.md")), "handled");
+  assert.equal(lastRun()[1].name, "notes.md");
 
   // A plain path with Herdr's own :line: the first line comes from Herdr when raw names none.
   assert.equal(await link.handleLink(file("notes.md", "/home/a/notes.md", { line: 1 })), "handled");
   assert.deepEqual(plain(lastRun()[1].props), { path: "/home/a/notes.md", line: 1, end: null, machine: null });
 
-  // Closed tabs are forgotten and replaced; a remote terminal reads through its machine.
-  tabs = [{ id: "t1" }];
-  const remote = { ...source, machine: "box" };
-  assert.equal(await link.handleLink({ link: { kind: "file", raw: "/home/a/b.rs", path: "/home/a/b.rs" }, source: remote }), "handled");
+  // Same path on a remote machine (link.path === null per LinkClick contract) opens its own tab without colliding with the open local tab.
+  const remote = { ...source, machine: "box", cwd: "/home/a", space: "box/s1" };
+  calls.runs.length = 0;
+  assert.equal(await link.handleLink({ link: { kind: "file", raw: "/home/a/b.rs:2", path: null, line: 2 }, source: remote }), "handled");
   assert.deepEqual(plain(calls.reads.at(-1)), ["/home/a/b.rs", { on: "box" }]);
-  assert.deepEqual(plain(lastRun()), ["tab.new", { name: "b.rs", space: "s1", mod: "file-viewer", props: { path: "/home/a/b.rs", line: null, end: null, machine: "box" } }]);
-  assert.deepEqual(plain(calls.shared["file-viewer.open"]), { "/home/a/b.rs": "t2" }, "only the new tab is remembered");
+  assert.deepEqual(plain(lastRun()), ["tab.new", { name: "b.rs", space: "box/s1", mod: "file-viewer", props: { path: "/home/a/b.rs", line: 2, end: null, machine: "box" } }]);
+  const remoteKey = JSON.stringify(["box", "/home/a/b.rs"]);
+  assert.equal(calls.shared["file-viewer.open"][localKey], "t2", "local tab remains tracked");
+  assert.equal(calls.shared["file-viewer.open"][remoteKey], "t6", "remote tab tracked separately");
   assert.equal(calls.shared["file-viewer.jump"], null, "a new tab is not moved by an earlier jump");
+
+  // Relative remote plain path with :line-end resolves against source.cwd.
+  assert.equal(await link.handleLink({ link: { kind: "file", raw: "sub/c.rs:1-3", path: null, line: 1 }, source: remote }), "handled");
+  assert.deepEqual(plain(calls.reads.at(-1)), ["/home/a/sub/c.rs", { on: "box" }]);
+  assert.deepEqual(plain(lastRun()[1].props), { path: "/home/a/sub/c.rs", line: 1, end: 3, machine: "box" });
+
+  // Closed tabs are forgotten and replaced.
+  tabs = [{ id: "t1" }];
+  assert.equal(await link.handleLink({ link: { kind: "file", raw: "/home/a/b.rs", path: null }, source: remote }), "handled");
+  assert.deepEqual(plain(calls.shared["file-viewer.open"]), { [remoteKey]: "t8" }, "closed tabs are pruned");
 
   // The viewer: a check renders without a read or a task; live it reads, selects and re-selects.
   let props = {};
@@ -186,12 +233,28 @@ async function main() {
   live.render(liveCx);
   assert.deepEqual(plain(last().selections), [{ start: 2, end: 8 }], "lines 2-3 by UTF-16 offsets, selected once");
   assert.ok(shows(liveRender, ":2-3") && shows(liveRender, "/home/a/b.rs"), "the header names the path and the range");
-  calls.shared["file-viewer.jump"] = { path: "/home/a/b.rs", line: 4, end: null, at: 1 };
+  calls.shared["file-viewer.jump"] = { machine: null, path: "/home/a/b.rs", line: 4, end: null, at: 1 };
   live.render(liveCx);
   assert.deepEqual(plain(last().selections.at(-1)), { start: 8, end: 9 }, "a jump moves the selection");
-  calls.shared["file-viewer.jump"] = { path: "/other.rs", line: 1, end: null, at: 2 };
+  // Re-clicking the same line range still re-applies the selection after the user scrolled away.
+  calls.shared["file-viewer.jump"] = { machine: null, path: "/home/a/b.rs", line: 4, end: null, at: 2 };
   live.render(liveCx);
-  assert.equal(last().selections.length, 2, "another file's jump is ignored");
+  assert.equal(last().selections.length, 3, "re-jumping to the same range re-selects");
+  assert.deepEqual(plain(last().selections.at(-1)), { start: 8, end: 9 });
+  // Clicking the file without #L clears the active range so a later jump to the same range re-selects.
+  calls.shared["file-viewer.jump"] = { machine: null, path: "/home/a/b.rs", line: null, end: null, at: 3 };
+  live.render(liveCx);
+  assert.equal(last().selections.length, 3);
+  calls.shared["file-viewer.jump"] = { machine: null, path: "/home/a/b.rs", line: 4, end: null, at: 4 };
+  live.render(liveCx);
+  assert.equal(last().selections.length, 4, "jumping after an unlined click re-selects");
+  // Another file or another machine's jump is ignored.
+  calls.shared["file-viewer.jump"] = { machine: null, path: "/other.rs", line: 1, end: null, at: 5 };
+  live.render(liveCx);
+  assert.equal(last().selections.length, 4, "another file's jump is ignored");
+  calls.shared["file-viewer.jump"] = { machine: "box", path: "/home/a/b.rs", line: 1, end: null, at: 6 };
+  live.render(liveCx);
+  assert.equal(last().selections.length, 4, "another machine's jump for the same path is ignored");
 
   // Props that arrive after init (a cold restart) are picked up at render.
   props = {};

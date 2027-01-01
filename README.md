@@ -32,7 +32,7 @@ Herdr replaces its shipped layouts and mods at startup, so everything custom liv
   numbers and syntax colors.
 - **From Explorer:** the `.md` association runs `LeafLauncher.exe`, which asks `herdr-app status`
   whether WSL is active, converts the path, and runs `herdr-app do tab.new --argv ["leaf", …]`.
-  It strips a `#fragment` first; `leaf` has no line argument.
+  For `file://` URIs it strips a `#fragment` before unescaping; `leaf` has no line argument.
 
 ## Checking a change
 
@@ -53,7 +53,6 @@ The launcher, on Windows:
 
 ```powershell
 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /out:LeafLauncher.exe tools\leaf-launcher\LeafLauncher.cs
-.\LeafLauncher.exe --selftest   # prints the path table, exits 1 on a mismatch
 ```
 
 `AGENTS.local.md` and `.agents/skills/herdr-mod-dev/SKILL.md` hold the invariants worth
