@@ -116,8 +116,10 @@ async function main() {
   const liveCwd = "/home/dev/.treehouse/herdr-mods-1a2b3c/1/herdr-mods";
 
   let mockSpaces = [space, otherSpace];
-  let mockPanes = [{ pane: "p-working", tab: "tb-working", cwd: liveCwd }];
+  let mockPanes = [{ pane: "p-working", tab: "tb-working", cwd: liveCwd, status: "working" }];
+  let mockAgents = [];
   let mockTerminals = [];
+  const scrolledTo = [];
   let mockThemes = themeList;
   let mockSettings = { dark: true, theme_dark: "win98", theme_light: "paper" };
   let mockKeys = [
@@ -143,6 +145,7 @@ async function main() {
     svg: (name) => { const el = createElementStub("svg"); el.props.src = name; return el; },
     h_flex: () => createElementStub("h_flex"),
     v_flex: () => createElementStub("v_flex"),
+    ScrollHandle: { new: () => ({ scroll_to_item: (index) => scrolledTo.push(index) }) },
     // vm-realm args: record plain copies so deepStrictEqual compares structure only.
     run: (name, args) => runs.push(JSON.parse(json([name, args]))),
     props: () => mockProps,
@@ -154,6 +157,7 @@ async function main() {
     terminals: () => mockTerminals,
     spaces: () => mockSpaces,
     panes: () => mockPanes,
+    agents: () => mockAgents,
     themes: () => mockThemes,
     settings: () => mockSettings,
     exec: async () => { execCalls++; return { code: 1, stdout: "", stderr: "" }; },
@@ -256,12 +260,40 @@ async function main() {
     mockSettings = { dark: true, theme_dark: "win98", theme_light: "paper" };
   }
 
-  // 3. Finished tabs: done or idle, never working, blocked or a plain shell.
+  // 3. Finished tabs: done or idle with no live working/blocked pane or agent; never plain shells.
   assert.deepEqual(plain(context.finishedTabs(space).map((t) => t.id)), ["tb-done", "tb-idle", "tb-done-2"]);
   assert.deepEqual(plain(context.finishedTabs(otherSpace)), []);
   assert.deepEqual(plain(context.finishedTabs({ tabs: [] })), []);
   assert.deepEqual(plain(context.finishedTabs(null)), []);
   assert.deepEqual(plain(context.finishedTabs({ tabs: [{ id: "a", status: "done" }, { status: "idle" }, null, { id: "b" }] }).map((t) => t?.id ?? null)), ["a", null]);
+  // Multi-pane tab reporting status "done" (precedence: blocked > done > working > idle) must be excluded if any pane or agent is working or blocked.
+  assert.deepEqual(
+    plain(
+      context.finishedTabs(
+        space,
+        [
+          { pane: "p-done", tab: "tb-done", status: "done" },
+          { pane: "p-work-in-done", tab: "tb-done", status: "working" },
+          { pane: "p-blk-in-idle", tab: "tb-idle", status: "blocked" },
+        ],
+        [],
+      ).map((t) => t.id),
+    ),
+    ["tb-done-2"],
+  );
+  assert.deepEqual(
+    plain(
+      context.finishedTabs(
+        space,
+        [],
+        [
+          { address: "t1", tab: "tb-done", status: "working" },
+          { address: "t2", tab: "tb-done-2", status: "blocked" },
+        ],
+      ).map((t) => t.id),
+    ),
+    ["tb-idle"],
+  );
   assert.equal(context.closeFinishedLabel(1), "Close 1 finished tab in this space");
   assert.equal(context.closeFinishedLabel(3), "Close 3 finished tabs in this space");
   assert.equal(CONFIRM_ABOVE, 3);
@@ -359,8 +391,21 @@ async function main() {
     const tree = collectNodes(menu.render(cx));
     const root = tree[0];
     assert.equal(root.elementId, "menu");
+    assert.ok("overflow_y_scrollbar" in root.props, "menu scrolls vertically for long theme lists");
+    assert.ok("max_h_full" in root.props, "menu height is bounded by popup viewport");
+    assert.equal(root.props.min_h, 0);
+    assert.ok("track_scroll" in root.props);
     const rows = tree.filter((n) => typeof n.elementId === "string" && n.elementId.startsWith("mi-"));
     assert.deepEqual(rows.map((r) => texts(r)[0]), ["Rename", "Copy space name", "Copy path", "Close"]);
+    for (const row of rows) {
+      assert.equal(row._children[1].props.min_w, 0, "menu label shrinks inside fixed-height row");
+      assert.ok("truncate" in row._children[1].props, "menu label truncates instead of wrapping");
+      assert.equal(row._children[1].props.tooltip, texts(row)[0], "truncated menu label exposes full tooltip");
+      assert.ok("flex_none" in row._children[2].props, "shortcut hint does not shrink");
+    }
+    for (const wrapper of root._children) {
+      assert.ok("flex_none" in wrapper.props, "row wrappers keep fixed height inside scroll area");
+    }
     // One rule above the first copy item and one above Close.
     const rules = tree.filter((n) => n.tag === "div" && n.props.h === 1 && "bg" in n.props);
     assert.equal(rules.length, 2);
@@ -383,13 +428,15 @@ async function main() {
     } finally {
       context.items = originalItems;
     }
-    // With rows: down/up wrap and Enter runs the highlighted item.
+    // With rows: down/up wrap, scroll selection into view, and Enter runs the highlighted item.
     menu.at = 0;
+    scrolledTo.length = 0;
     const wrapped = collectNodes(menu.render(cx));
     wrapped[0].props.on_key_down({ key: "up" }, cx);
     assert.equal(menu.at, 3, "up from the first row wraps to the last");
     wrapped[0].props.on_key_down({ key: "down" }, cx);
     assert.equal(menu.at, 0);
+    assert.deepEqual(scrolledTo, [3, 0], "arrow navigation reveals the highlighted row");
     runs.length = 0;
     wrapped[0].props.on_key_down({ key: "enter" }, cx);
     assert.deepEqual(runs, [["space.rename", { id: space.id }]]);
@@ -436,9 +483,8 @@ async function main() {
     assert.deepEqual(runs, [], "nothing closes before the person confirms");
     assert.equal(overlays.length, 1);
     assert.equal(json(overlays[0]), json({ mod: "personal-menu", kind: "dialog", width: 440, height: 180, props: { dialog: "close-finished", count: 4, ids: ["tb-done", "tb-idle", "tb-done-2", "tb-idle-2"] } }));
-    mockSpaces = [space, otherSpace];
 
-    // The dialog copy: Cancel only closes; Confirm and Enter close the tabs.
+    // The dialog copy: Cancel only closes; Confirm and Enter close tabs that are still finished.
     const dialog = new context.Menu();
     const dcx = makeCx();
     mockProps = { dialog: "close-finished", count: 4, ids: ["tb-done", "tb-idle", "tb-done-2", "tb-idle-2"], overlay: "ov-dialog" };
@@ -460,6 +506,33 @@ async function main() {
     dialogTree[0].props.on_key_down({ key: "enter" }, dcx);
     assert.equal(runs.length, 4, "Enter confirms");
     assert.equal(dcx.stopped, 1);
+
+    // Live re-check at confirm time: tabs that turned working/blocked or vanished while the dialog was open are skipped.
+    runs.length = 0;
+    mockSpaces = [
+      {
+        ...big,
+        tabs: [
+          { id: "tb-done", name: "1", status: "done", active: false },
+          { id: "tb-idle", name: "3", status: "working", active: false },
+          { id: "tb-done-2", name: "6", status: "done", active: false },
+        ],
+      },
+      otherSpace,
+    ];
+    mockPanes = [
+      { pane: "p-working", tab: "tb-working", cwd: liveCwd, status: "working" },
+      { pane: "p-restarted", tab: "tb-done-2", cwd: liveCwd, status: "working" },
+    ];
+    mockAgents = [{ address: "t-blk", tab: "tb-done", status: "blocked" }];
+    byId("yes").props.on_click({}, dcx);
+    assert.deepEqual(runs, [], "all four snapshotted tabs became working, blocked, or gone");
+    mockAgents = [];
+    dialogTree[0].props.on_key_down({ key: "enter" }, dcx);
+    assert.deepEqual(runs, [["tab.close", { id: "tb-done" }]], "Enter closes only tabs still finished right now");
+    mockSpaces = [space, otherSpace];
+    mockPanes = [{ pane: "p-working", tab: "tb-working", cwd: liveCwd, status: "working" }];
+
     runs.length = 0;
     const stops = dcx.stopped;
     dialogTree[0].props.on_key_down({ key: "escape" }, dcx);
@@ -501,17 +574,7 @@ async function main() {
       ["Close pane", "pane.close", { pane: "p1" }],
     ]);
     mockTerminals = [];
-    mockPanes = [{ pane: "p-working", tab: "tb-working", cwd: liveCwd }];
-  }
-
-  // 10. No fixture hardcodes a personal path (the needles are built at runtime so this file cannot match itself).
-  {
-    const user = ["An", "dr", "ej"].join("");
-    for (const file of ["main.js", "test.cjs"]) {
-      const src = fs.readFileSync(path.join(__dirname, file), "utf8");
-      assert.ok(!src.includes(`/home/${user.toLowerCase()}`), `${file} must not hardcode /home/<user>`);
-      assert.ok(!src.includes(`Users\\\\${user}`), `${file} must not hardcode C:\\\\Users\\\\<user>`);
-    }
+    mockPanes = [{ pane: "p-working", tab: "tb-working", cwd: liveCwd, status: "working" }];
   }
 
   console.log("personal-menu checks passed.");

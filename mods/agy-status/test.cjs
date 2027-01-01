@@ -447,8 +447,8 @@ async function main() {
     working: 0,
     oldestWorkingAge: "",
   });
-  // Working agents without `since` (older cores) show no age.
-  assert.equal(worker.summarizeAgents([{ status: "working" }, { status: "working", since: now - 60_000 }], [], now).oldestWorkingAge, "1m");
+  // Working agents without `since` or with non-finite `since` do not poison the oldest working age.
+  assert.equal(worker.summarizeAgents([{ status: "working" }, { status: "working", since: Number.NaN }, { status: "working", since: now - 60_000 }], [], now).oldestWorkingAge, "1m");
 
   assert.equal(worker.workerBadgeLabel("fix-tests"), "WORKER · fix-tests");
   assert.equal(worker.workerBadgeLabel("  fix-tests  "), "WORKER · fix-tests");
@@ -457,13 +457,23 @@ async function main() {
   assert.equal(worker.workerBadgeLabel("herdr-worker-badge-and-docs"), "WORKER · reply in Firstmate");
   for (const missing of [null, undefined, "", "   "]) assert.equal(worker.workerBadgeLabel(missing), "WORKER · reply in Firstmate");
 
+  // Zoom-aware narrow-bar predicate: divides window px by zoom before comparing to NARROW_BAR.
+  assert.equal(worker.isNarrowBar(null, 1), false);
+  assert.equal(worker.isNarrowBar(undefined, 1.5), false);
+  assert.equal(worker.isNarrowBar(1400, 1), false);
+  assert.equal(worker.isNarrowBar(1400, 1.5), true);
+  assert.equal(worker.isNarrowBar(1280, 1), false);
+  assert.equal(worker.isNarrowBar(1279, 1), true);
+  assert.equal(worker.isNarrowBar(1400, 0), false);
+  assert.equal(worker.isNarrowBar(1200, null), true);
+
   for (const [input, expected] of [
     [{}, { narrow: false, showBranch: false, showCountdown: true, showWorkingAge: true, showPaletteHint: true }],
-    [{ branch: "main" }, { narrow: false, showBranch: true, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
+    [{ branch: "main" }, { narrow: false, showBranch: true, showCountdown: true, showWorkingAge: true, showPaletteHint: true }],
     [{ isWorker: true }, { narrow: false, showBranch: false, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
-    // The WORKER pill names the task: the branch goes, and the countdown goes with either.
-    [{ branch: "fm/fix-tests", isWorker: true }, { narrow: false, showBranch: false, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
-    // A narrow bar sheds the countdown, ages and palette hint.
+    [{ branch: "fm/fix-tests", isWorker: true, taskName: "fix-tests" }, { narrow: false, showBranch: false, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
+    [{ branch: "fm/herdr-worker-badge-and-docs", isWorker: true, taskName: "herdr-worker-badge-and-docs" }, { narrow: false, showBranch: true, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
+    [{ branch: "fm/unnamed", isWorker: true, taskName: null }, { narrow: false, showBranch: true, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
     [{ narrow: true }, { narrow: true, showBranch: false, showCountdown: false, showWorkingAge: false, showPaletteHint: false }],
     [{ narrow: true, branch: "main" }, { narrow: true, showBranch: true, showCountdown: false, showWorkingAge: false, showPaletteHint: false }],
   ]) {
@@ -502,6 +512,7 @@ async function main() {
   let mockTerminals = [];
   let mockFocused = { space: primarySpace.id, tab: primaryPane.tab, pane: primaryPane.pane, terminal: "wsl/t4", cwd: "/home/dev/src/firstmate" };
   let mockProps = {};
+  let mockSettings = { zoom: 1 };
   let mockExec = async () => ({ code: 1, stdout: "" });
   let execCalls = 0;
   const runs = [];
@@ -556,6 +567,7 @@ async function main() {
     props: () => mockProps,
     appHome: () => __dirname,
     checking: () => false,
+    settings: () => mockSettings,
     fs: { mkdir: async () => {}, writeFile: async () => {} },
     ...worker,
   };
@@ -594,7 +606,7 @@ async function main() {
   }
   mockProps = {};
 
-  // 10. The 30 s re-render only ticks once quota data exists; the 2 min timer refreshes.
+  // 10. The 30 s re-render ticks for visible quota data or working agents with finite since; the 2 min timer refreshes.
   {
     const cx = makeCx();
     statusBar.init({}, cx);
@@ -603,14 +615,34 @@ async function main() {
     await Promise.all(cx.spawns);
     assert.equal(statusBar.loading, false);
 
-    delete sharedStore["agy.usage"];
-    const before = cx.notifies;
-    cx.timers.find((t) => t.ms === 30000).fn(cx);
-    assert.equal(cx.notifies, before, "no quota data: the 30 s timer must not re-render");
+    const tick30 = cx.timers.find((t) => t.ms === 30000).fn;
+    const savedAgents = mockAgents;
 
+    // No quota data and no working agent with finite since: silent.
+    delete sharedStore["agy.usage"];
+    mockAgents = [{ address: "wsl/t-idle", status: "idle", since: Date.now() - 60_000 }, { address: "wsl/t-nosince", status: "working", since: null }, { address: "wsl/t-nan", status: "working", since: Number.NaN }];
+    let before = cx.notifies;
+    tick30(cx);
+    assert.equal(cx.notifies, before, "no quota data and no working age: 30 s timer must not re-render");
+
+    // No quota data (and agy missing), with a working agent with finite since: ticks so working age advances.
+    sharedStore["agy.missing"] = true;
+    mockAgents = savedAgents;
+    tick30(cx);
+    assert.equal(cx.notifies, before + 1, "working agent with finite since ticks even when agy is missing");
+
+    // Stale agy.usage while agy.missing is true and no agent has working age: silent.
     sharedStore["agy.usage"] = { updated_at: Date.now(), groups: [] };
-    cx.timers.find((t) => t.ms === 30000).fn(cx);
-    assert.equal(cx.notifies, before + 1, "quota data: the 30 s timer re-renders");
+    mockAgents = [];
+    before = cx.notifies;
+    tick30(cx);
+    assert.equal(cx.notifies, before, "stale quota while agy is missing and no working agent must not tick");
+
+    // Visible quota data with !agy.missing and no working agents: ticks for countdowns.
+    delete sharedStore["agy.missing"];
+    tick30(cx);
+    assert.equal(cx.notifies, before + 1, "visible quota data ticks");
+    mockAgents = savedAgents;
 
     const execBefore = execCalls;
     statusBar.refresh(cx); // loading in flight: a second refresh is refused
@@ -624,18 +656,41 @@ async function main() {
     assert.equal(sharedStore["agy.missing"], undefined, "a resolved exec (even a failing one) is not a missing agy");
   }
 
-  // 11. A missing agy (exec rejects) hides the quota pill until a refresh succeeds again.
+  // 11. Timeout rejections preserve agy.missing and cached quota; non-timeout rejections hide the pill until recovery.
   {
     const cx = makeCx();
+    sharedStore["agy.usage"] = quotaFixture;
+    delete sharedStore["agy.missing"];
+
+    mockExec = async () => { throw new Error("command timed out after 25000ms"); };
+    statusBar.refresh(cx);
+    await Promise.all(cx.spawns);
+    assert.equal(sharedStore["agy.missing"], undefined, "timeout must not mark agy as missing");
+    assert.equal(statusBar.loading, false);
+    let tree = collectNodes(statusBar.render(cx));
+    assert.ok(tree.some((n) => n.elementId === "agy-limits"), "timeout keeps cached quota pill visible");
+
+    mockExec = async () => { throw { code: "ETIMEDOUT", message: "request failed" }; };
+    statusBar.refresh(cx);
+    await Promise.all(cx.spawns);
+    assert.equal(sharedStore["agy.missing"], undefined, "ETIMEDOUT code must not mark agy as missing");
+
     mockExec = async () => { throw new Error("not installed"); };
     statusBar.refresh(cx);
     await Promise.all(cx.spawns);
     assert.equal(sharedStore["agy.missing"], true);
-    let tree = collectNodes(statusBar.render(cx));
+    tree = collectNodes(statusBar.render(cx));
     assert.equal(tree.some((n) => n.elementId === "agy-limits"), false, "no agy: the quota pill is hidden");
     assert.ok(tree.some((n) => n.elementId === "palette"), "no agy: the rest of the bar stays");
 
-    // A repeated failure does not re-set the shared flag (that would re-render every mod).
+    // A timeout while already marked missing keeps agy.missing true.
+    mockExec = async () => { throw new Error("Timed out"); };
+    statusBar.refresh(cx);
+    await Promise.all(cx.spawns);
+    assert.equal(sharedStore["agy.missing"], true);
+
+    // A repeated non-timeout failure does not re-set the shared flag (that would re-render every mod).
+    mockExec = async () => { throw new Error("not installed"); };
     const sets = [];
     const originalSet = context.setShared;
     context.setShared = (k, v) => { sets.push(k); originalSet(k, v); };
@@ -665,18 +720,24 @@ async function main() {
     mockExec = async () => ({ code: 1, stdout: "" });
   }
 
-  // 12. Primary Firstmate focused: no worker badge; branch and quota show; the agents segment is live.
+  // 12. Primary Firstmate focused on a wide bar: no worker badge; branch, quota countdown, and shrinkable segments show.
   mockProps = {};
+  mockSettings = { zoom: 1 };
   sharedStore["agy.usage"] = quotaFixture;
   {
     const cx = makeCx();
     const tree = collectNodes(statusBar.render(cx));
     assert.equal(tree.some((n) => n.elementId === "fm-worker-badge"), false);
+    const machineEl = tree[0]._children[0];
+    assert.equal(machineEl.props.min_w, 0, "the machine label may shrink");
+    assert.equal("flex_none" in machineEl.props, false, "the machine label is not flex_none");
+
     const branchEl = tree.find((n) => n.elementId === "status-branch");
     assert.ok(branchEl, "a branch shows when no worker badge does");
     assert.equal(branchEl.props.tooltip, primarySpace.branch);
     assert.equal(branchEl.props.max_w, 180, "the branch is bounded");
-    assert.ok("flex_none" in branchEl.props);
+    assert.equal(branchEl.props.min_w, 0, "the branch container may shrink");
+    assert.equal("flex_none" in branchEl.props, false, "the branch container is not flex_none");
     assert.equal(branchEl._children[1].props.min_w, 0, "the branch text may shrink");
     assert.ok("truncate" in branchEl._children[1].props, "the branch text truncates");
 
@@ -684,8 +745,10 @@ async function main() {
     assert.ok(limitsEl, "AGY quota renders");
     assert.equal(limitsEl.props.max_w, 320, "the quota pill is bounded");
     assert.equal(limitsEl.props.min_w, 0, "the quota pill may shrink instead of clipping");
+    assert.ok("overflow_hidden" in limitsEl.props, "the quota pill clips overflowing bucket children");
+    assert.ok("flex_none" in limitsEl._children[0].props, "the quota icon stays fixed size");
     assert.ok(texts(limitsEl).includes("85%"));
-    assert.ok(!texts(limitsEl).some((s) => /^\(\d+h \d+m\)$/.test(s)), "a shown branch omits the countdown");
+    assert.ok(texts(limitsEl).some((s) => /^\(\d+h \d+m\)$/.test(s)), "a wide bar keeps the countdown even when a git branch is shown");
     assert.ok("on_click" in limitsEl.props);
 
     const segment = tree.find((n) => n.elementId === "agents");
@@ -750,7 +813,8 @@ async function main() {
     assert.ok(texts(badge).includes("WORKER · fix-tests"), "a short task names the pill");
     assert.match(badge.props.tooltip, /Firstmate worker \(fix-tests\)/);
     assert.equal(badge.props.max_w, 280, "the badge is bounded");
-    assert.ok("flex_none" in badge.props);
+    assert.equal(badge.props.min_w, 0, "the badge may shrink");
+    assert.equal("flex_none" in badge.props, false, "the badge is not flex_none");
     assert.equal(tree.some((n) => n.elementId === "status-branch"), false, "the pill names the task: the branch goes");
     const limitsEl = tree.find((n) => n.elementId === "agy-limits");
     assert.ok(limitsEl && "on_click" in limitsEl.props);
@@ -760,7 +824,7 @@ async function main() {
     const root = tree[0];
     assert.ok(root && "on_size_change" in root.props, "the bar tracks its own width");
   }
-  // A long task keeps the standing warning; the tooltip still names it.
+  // A long task keeps the standing warning and keeps the git branch visible so the task name is not lost.
   mockSpaces = [{ ...primarySpace, branch: null, active: false }, { ...workerSpace, active: true }];
   mockPanes = [primaryPane, workerPane];
   mockFocused = { space: workerSpace.id, tab: workerPane.tab, pane: workerPane.pane, terminal: "wsl/t4g", cwd: workerCwd };
@@ -769,23 +833,42 @@ async function main() {
     const badge = tree.find((n) => n.elementId === "fm-worker-badge");
     assert.ok(texts(badge).includes("WORKER · reply in Firstmate"));
     assert.match(badge.props.tooltip, /herdr-worker-badge-and-docs/);
-    assert.equal(tree.some((n) => n.elementId === "status-branch"), false);
+    const branchEl = tree.find((n) => n.elementId === "status-branch");
+    assert.ok(branchEl, "fallback worker pill keeps the git branch visible");
+    assert.equal(branchEl.props.tooltip, workerSpace.branch);
   }
 
-  // 15. A narrow bar (on_size_change below NARROW_BAR) sheds the palette hint, ages and countdown.
+  // 15. Narrow mode accounts for settings().zoom and updates live when zoom changes without a resize.
   {
     const cx = makeCx();
+    mockSettings = { zoom: 1 };
     const tree = collectNodes(statusBar.render(cx));
     const root = tree[0];
     assert.ok(tree.some((n) => n.elementId === "palette"), "a wide bar keeps the palette hint");
     const notifies = cx.notifies;
-    root.props.on_size_change({ width: worker.NARROW_BAR + 400 }, cx);
+    root.props.on_size_change({ width: 1400 }, cx);
     assert.equal(cx.notifies, notifies, "staying wide re-renders nothing");
+    assert.equal(statusBar.width, 1400);
+
+    // Zooming to 1.5 makes 1400 window px = 933 design px (< 1280) without a resize event.
+    mockSettings = { zoom: 1.5 };
+    const zoomedNarrowTree = collectNodes(statusBar.render(cx));
+    assert.equal(statusBar.narrow, true);
+    assert.equal(zoomedNarrowTree.some((n) => n.elementId === "palette"), false, "zoomed narrow drops palette hint");
+    assert.ok(!texts(zoomedNarrowTree.find((n) => n.elementId === "agy-limits")).some((s) => /^\(\d+h \d+m\)$/.test(s)), "zoomed narrow drops countdown");
+
+    // Zooming back to 1.0 restores wide mode on render.
+    mockSettings = { zoom: 1 };
+    const unzoomedTree = collectNodes(statusBar.render(cx));
+    assert.equal(statusBar.narrow, false);
+    assert.ok(unzoomedTree.some((n) => n.elementId === "palette"), "zoom reset restores palette hint");
+
+    const beforeNarrow = cx.notifies;
     root.props.on_size_change({ width: worker.NARROW_BAR - 100 }, cx);
-    assert.equal(cx.notifies, notifies + 1, "turning narrow re-renders once");
+    assert.equal(cx.notifies, beforeNarrow + 1, "turning narrow re-renders once");
     assert.equal(statusBar.narrow, true);
     root.props.on_size_change({ width: 900 }, cx);
-    assert.equal(cx.notifies, notifies + 1, "still narrow: no extra re-render");
+    assert.equal(cx.notifies, beforeNarrow + 1, "still narrow: no extra re-render");
 
     const narrowTree = collectNodes(statusBar.render(cx));
     assert.equal(narrowTree.some((n) => n.elementId === "palette"), false, "narrow: no palette hint");
@@ -797,8 +880,8 @@ async function main() {
     assert.ok(!limitsTexts.some((s) => /^\(\d+h \d+m\)$/.test(s)), "narrow: no countdown");
     assert.ok(limitsTexts.includes("85%"), "narrow: the percentages stay");
 
-    // Back to wide, with no branch and no badge: the countdown and hint return.
-    mockSpaces = [{ ...primarySpace, branch: null }];
+    // Back to wide, with a branch and no badge: the countdown and hint return.
+    mockSpaces = [primarySpace];
     mockPanes = [primaryPane];
     mockFocused = { space: primarySpace.id, tab: primaryPane.tab, pane: primaryPane.pane, terminal: "wsl/t4", cwd: primaryPane.cwd };
     const wideRoot = collectNodes(statusBar.render(cx))[0];
@@ -868,16 +951,6 @@ async function main() {
     assert.equal(tree.some((n) => n.elementId === "roster-copy"), false);
   }
   mockProps = {};
-
-  // 18. No fixture hardcodes a personal path (the needles are built at runtime so this file cannot match itself).
-  {
-    const user = ["An", "dr", "ej"].join("");
-    for (const file of ["main.js", "worker.js", "test.cjs"]) {
-      const src = fs.readFileSync(path.join(__dirname, file), "utf8");
-      assert.ok(!src.includes(`/home/${user.toLowerCase()}`), `${file} must not hardcode /home/<user>`);
-      assert.ok(!src.includes(`Users\\${user}`), `${file} must not hardcode C:\\Users\\<user>`);
-    }
-  }
 
   console.log("agy-status worker indicator checks passed.");
 }

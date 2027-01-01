@@ -1,8 +1,8 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, agents, panes, terminals, focused, theme, run, window, keys, exec, shared, setShared, openOverlay, closeOverlay, props, appHome, checking } from "herdr";
+import { spaces, agents, panes, terminals, focused, theme, run, window, keys, exec, shared, setShared, openOverlay, closeOverlay, props, appHome, checking, settings } from "herdr";
 import * as fs from "fs/promises";
-import { resolveActiveContext, detectWorkerContext, summarizeAgents, groupAgents, rosterText, workerBadgeLabel, barLayout, NARROW_BAR } from "./worker.js";
+import { resolveActiveContext, detectWorkerContext, summarizeAgents, groupAgents, rosterText, workerBadgeLabel, barLayout, isNarrowBar } from "./worker.js";
 
 function fmtCountdown(iso) {
   if (!iso) return "";
@@ -56,13 +56,15 @@ function safeId(value) {
 export default class AgyStatus extends View {
   init(_p, cx) {
     this.loading = false;
+    this.width = null;
     this.narrow = false;
     if (props()?.popup || checking?.()) return;
     this.refresh(cx);
     cx.timer.every(120000, (cx) => this.refresh(cx));
-    // Ages and countdowns only move once there is quota data to re-render.
     cx.timer.every(30000, (cx) => {
-      if (shared("agy.usage")) cx.notify();
+      const hasUsage = !shared("agy.missing") && Boolean(shared("agy.usage"));
+      const hasWorkingAge = agents().some((a) => a.status === "working" && typeof a.since === "number" && Number.isFinite(a.since));
+      if (hasUsage || hasWorkingAge) cx.notify();
     });
   }
 
@@ -73,11 +75,16 @@ export default class AgyStatus extends View {
     cx.spawn(async (cx) => {
       // exec rejects when agy is not installed: remember that so the pill can go.
       let r = null;
+      let timedOut = false;
       try {
         r = await exec("agy", ["-p", "/usage", "--output-format", "json"], { timeout: 25000 });
-      } catch {}
-      const missing = r === null;
-      if (missing !== Boolean(shared("agy.missing"))) setShared("agy.missing", missing);
+      } catch (err) {
+        timedOut = /timed?\s*out/i.test(`${err?.message ?? ""} ${err?.code ?? ""} ${String(err ?? "")}`);
+      }
+      if (!timedOut) {
+        const missing = r === null;
+        if (missing !== Boolean(shared("agy.missing"))) setShared("agy.missing", missing);
+      }
       if (r) {
         try {
           const line = r.code === 0 && r.stdout ? r.stdout.trim().split("\n").find((l) => l.startsWith("{")) : null;
@@ -233,11 +240,12 @@ export default class AgyStatus extends View {
       ? `Firstmate worker (${workerState.taskName}) — do not type chat replies here; reply in Firstmate`
       : "Firstmate worker pane — do not type chat replies here; reply in Firstmate";
     const summary = summarizeAgents(list, terminalList);
-    // The WORKER pill names the task, so the branch goes; a narrow bar sheds hints.
-    const layout = barLayout({ narrow: this.narrow, branch: space?.branch, isWorker: workerState.isWorker });
+    const narrow = isNarrowBar(this.width, settings?.()?.zoom);
+    this.narrow = narrow;
+    const layout = barLayout({ narrow, branch: space?.branch, isWorker: workerState.isWorker, taskName: workerState.taskName });
     const missing = Boolean(shared("agy.missing"));
 
-    const label = (icon, text) => h_flex().gap(6).items_center().flex_none().max_w(160)
+    const label = (icon, text) => h_flex().gap(6).items_center().min_w(0).max_w(160)
       .child(svg(`mods/workspace-chrome/${icon}.svg`).size(13).flex_none())
       .child(div().min_w(0).truncate().child(text));
 
@@ -278,17 +286,17 @@ export default class AgyStatus extends View {
         )
       );
 
-    const workerBadge = h_flex().id("fm-worker-badge").h(20).px(8).gap(6).items_center().flex_none().max_w(280).rounded(5)
+    const workerBadge = h_flex().id("fm-worker-badge").h(20).px(8).gap(6).items_center().min_w(0).max_w(280).rounded(5)
       .bg(withAlpha(warnColor, "26")).border(1).border_color(warnColor)
       .tooltip(workerTooltip)
       .child(div().size(7).rounded(4).flex_none().bg(warnColor))
       .child(div().min_w(0).truncate().font_semibold().text_size(11).text_color(warnColor).child(workerBadgeLabel(workerState.taskName)));
 
-    const limitsPill = h_flex().id("agy-limits").gap(8).px(8).h(22).rounded(5).items_center().min_w(0).max_w(320).cursor_pointer()
+    const limitsPill = h_flex().id("agy-limits").gap(8).px(8).h(22).rounded(5).items_center().min_w(0).max_w(320).overflow_hidden().cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .tooltip("Click for Antigravity limits & reset times")
       .on_click(() => openOverlay({ mod: "agy-status", kind: "popup", width: 340, height: 310, props: { popup: true } }))
-      .child(image("icons/antigravity.svg").w(13).h(13))
+      .child(image("icons/antigravity.svg").w(13).h(13).flex_none())
       .when(quota.length === 0, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(this.loading ? "AGY…" : "AGY limits")))
       .children(
         quota.map(({ label: lbl, b }, i) => {
@@ -304,15 +312,16 @@ export default class AgyStatus extends View {
 
     return h_flex().size_full().min_w(0).px(12).gap(12).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .on_size_change(({ width }, cx) => {
-        const narrow = width < NARROW_BAR;
-        if (narrow === this.narrow) return;
-        this.narrow = narrow;
+        this.width = width;
+        const nextNarrow = isNarrowBar(width, settings?.()?.zoom);
+        if (nextNarrow === this.narrow) return;
+        this.narrow = nextNarrow;
         cx.notify();
       })
       .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
       .when(layout.showBranch, (el) =>
         el.child(
-          h_flex().id("status-branch").gap(6).items_center().flex_none().max_w(180).tooltip(space.branch)
+          h_flex().id("status-branch").gap(6).items_center().min_w(0).max_w(180).tooltip(space.branch)
             .child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none())
             .child(div().min_w(0).truncate().child(space.branch))
         )

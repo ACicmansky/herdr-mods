@@ -48,8 +48,14 @@ export function isWorkerApp(app) {
 export const WORKER_BADGE_FALLBACK = "WORKER · reply in Firstmate";
 /** Longest task name shown inside the WORKER pill. */
 export const WORKER_BADGE_TASK_MAX = 24;
-/** Below this bar width (logical px) the bar drops hints and ages. */
+/** Below this bar width (design px) the bar drops hints and ages. */
 export const NARROW_BAR = 1280;
+/** Whether a window-px bar width at the current zoom is below NARROW_BAR. */
+export function isNarrowBar(width, zoom = 1) {
+  if (typeof width !== "number" || !Number.isFinite(width)) return false;
+  const scale = typeof zoom === "number" && Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  return width / scale < NARROW_BAR;
+}
 /** Roster groups in display order: [status, label]. */
 export const ROSTER_GROUPS = [
   ["blocked", "needs you"],
@@ -100,7 +106,7 @@ export function summarizeAgents(agents = [], terminals = [], now = Date.now()) {
   const needs = agents.filter((a) => a.status === "blocked");
   const working = agents.filter((a) => a.status === "working");
   const oldest = working.reduce(
-    (min, a) => (typeof a.since === "number" && (min === null || a.since < min) ? a.since : min),
+    (min, a) => (typeof a.since === "number" && Number.isFinite(a.since) && (min === null || a.since < min) ? a.since : min),
     null,
   );
   return {
@@ -113,22 +119,28 @@ export function summarizeAgents(agents = [], terminals = [], now = Date.now()) {
   };
 }
 
+function workerBadgeTask(taskName, max = WORKER_BADGE_TASK_MAX) {
+  const task = typeof taskName === "string" ? taskName.trim() : "";
+  return task && task.length <= max ? task : "";
+}
+
 /** The WORKER pill names the task when it is short; otherwise it keeps the standing warning. */
 export function workerBadgeLabel(taskName, max = WORKER_BADGE_TASK_MAX) {
-  const task = typeof taskName === "string" ? taskName.trim() : "";
-  return task && task.length <= max ? `WORKER · ${task}` : WORKER_BADGE_FALLBACK;
+  const task = workerBadgeTask(taskName, max);
+  return task ? `WORKER · ${task}` : WORKER_BADGE_FALLBACK;
 }
 
 /**
- * What the status bar shows. The WORKER pill already names the task, so the branch goes;
- * the quota countdown goes whenever a branch or the pill shows. A narrow bar (NARROW_BAR)
- * drops the countdown, working ages and the palette hint so nothing clips.
+ * What the status bar shows. When the WORKER pill displays the task name, the branch is hidden;
+ * the quota countdown is hidden on worker or narrow bars, and a narrow bar (NARROW_BAR) also
+ * drops working ages and the palette hint.
  */
-export function barLayout({ narrow = false, branch = null, isWorker = false } = {}) {
+export function barLayout({ narrow = false, branch = null, isWorker = false, taskName = null } = {}) {
+  const workerNamesTask = Boolean(isWorker) && Boolean(workerBadgeTask(taskName));
   return {
     narrow: Boolean(narrow),
-    showBranch: Boolean(branch) && !isWorker,
-    showCountdown: !branch && !isWorker && !narrow,
+    showBranch: Boolean(branch) && !workerNamesTask,
+    showCountdown: !narrow && !isWorker,
     showWorkingAge: !narrow,
     showPaletteHint: !narrow,
   };

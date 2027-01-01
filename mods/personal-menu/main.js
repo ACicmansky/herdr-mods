@@ -7,8 +7,8 @@
 // args.text on the clipboard.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, themes, settings, exec } from "herdr";
+import { v_flex, h_flex, ScrollHandle } from "gpui-base";
+import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, agents, themes, settings, exec } from "herdr";
 
 // More finished tabs than this to close at once: the person confirms first.
 export const CONFIRM_ABOVE = 3;
@@ -27,11 +27,19 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
-// The tabs of a space whose agents are all done or idle. A tab's status is its
-// most urgent agent's (blocked > done > working > idle), so done or idle means
-// every agent in it is; a tab without agents (null) is left alone.
-export function finishedTabs(space) {
-  return ((space && space.tabs) || []).filter((tab) => tab && (tab.status === "done" || tab.status === "idle"));
+// The tabs of a space whose agents are all done or idle; tabs with any live
+// working or blocked pane/agent, or tabs without agents (null), are left alone.
+export function finishedTabs(space, paneList = panes(), agentList = agents()) {
+  const activeTabs = new Set();
+  for (const p of paneList ?? []) {
+    if (p?.tab && (p.status === "working" || p.status === "blocked")) activeTabs.add(p.tab);
+  }
+  for (const a of agentList ?? []) {
+    if (a?.tab && (a.status === "working" || a.status === "blocked")) activeTabs.add(a.tab);
+  }
+  return ((space && space.tabs) || []).filter(
+    (tab) => tab && (tab.status === "done" || tab.status === "idle") && !activeTabs.has(tab.id),
+  );
 }
 
 export function closeFinishedLabel(count) {
@@ -189,6 +197,7 @@ export default class Menu extends View {
     this.git = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
+    this.scroll = ScrollHandle.new();
     const p = props();
     const space = p?.tab === "space" && spaces().find((s) => s.id === p.target?.id);
     const folder = space && place(space);
@@ -211,8 +220,13 @@ export default class Menu extends View {
   }
 
   closeTabs(ids) {
+    const paneList = panes();
+    const agentList = agents();
+    const live = new Set(spaces().flatMap((s) => finishedTabs(s, paneList, agentList)).map((tab) => tab.id).filter(Boolean));
     // No `confirmed`: closing a space's last tab still asks, as Herdr does.
-    for (const id of ids ?? []) run("tab.close", { id });
+    for (const id of new Set(ids ?? [])) {
+      if (live.has(id)) run("tab.close", { id });
+    }
   }
 
   choose(i, cx) {
@@ -233,7 +247,10 @@ export default class Menu extends View {
       .id("menu")
       .track_focus(this.handle)
       .w_full()
+      .max_h_full()
       .min_h(0)
+      .overflow_y_scrollbar()
+      .when(Boolean(this.scroll), (el) => el.track_scroll(this.scroll))
       .p(5)
       .bg(t.popover)
       .text_size(12.8)
@@ -243,12 +260,14 @@ export default class Menu extends View {
         else if (e.key === "down" || e.key === "up") {
           if (!list.length) return; // a stale target: nothing to move over (and no NaN from % 0)
           this.at = e.key === "down" ? (this.at + 1) % list.length : (this.at + list.length - 1) % list.length;
+          this.scroll?.scroll_to_item(this.at);
         } else return;
         cx.notify();
       })
       .children(
         list.map((it, i) =>
           v_flex()
+            .flex_none()
             .when(separatorBefore(it, list[i - 1]), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
             .child(h_flex()
             .id(`mi-${i}`)
@@ -263,8 +282,8 @@ export default class Menu extends View {
             .hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => this.choose(i, cx))
             .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
-            .child(div().flex_1().child(it[0]))
-            .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),
+            .child(div().flex_1().min_w(0).truncate().tooltip(it[0]).child(it[0]))
+            .child(div().flex_none().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),
         ),
       );
   }
