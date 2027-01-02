@@ -296,21 +296,23 @@ export default class AgyStatus extends View {
       .child(div().size(7).rounded(4).flex_none().bg(warnColor))
       .child(div().min_w(0).truncate().font_semibold().text_size(11).text_color(warnColor).child(workerBadgeLabel(workerState.taskName)));
 
-    const limitsPill = h_flex().id("agy-limits").gap(8).px(8).h(22).rounded(5).items_center().min_w(0).max_w(320).overflow_hidden().cursor_pointer()
+    // The pill keeps its full width so every bucket's reset countdown stays whole; the shrinkable
+    // items on the left and the flex_1 spacer absorb a tight bar instead.
+    const limitsPill = h_flex().id("agy-limits").gap(8).px(8).h(22).rounded(5).items_center().flex_none().cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .tooltip("Click for Antigravity limits & reset times")
       .on_click(() => openOverlay({ mod: "agy-status", kind: "popup", width: 340, height: 310, props: { popup: true } }))
       .child(image("icons/antigravity.svg").w(13).h(13).flex_none())
-      .when(quota.length === 0, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(this.loading ? "AGY…" : "AGY limits")))
+      .when(quota.length === 0, (el) => el.child(div().flex_none().text_color(t.dim).child(this.loading ? "AGY…" : "AGY limits")))
       .children(
         quota.map(({ label: lbl, b }, i) => {
           const pct = Math.round((b.remaining_fraction ?? 0) * 100);
           const cd = layout.showCountdown ? fmtCountdown(b.reset_time) : "";
-          return h_flex().gap(4).items_center().min_w(0)
+          return h_flex().gap(4).items_center().flex_none()
             .when(i > 0, (el) => el.child(div().flex_none().text_color(t.dim).child("·")))
             .child(div().flex_none().text_color(t.muted).child(`${lbl}:`))
             .child(div().flex_none().font_medium().text_color(pctColor(t, pct)).child(`${pct}%`))
-            .when(Boolean(cd), (el) => el.child(div().min_w(0).truncate().text_size(10.8).text_color(t.dim).child(`(${cd})`)));
+            .when(Boolean(cd), (el) => el.child(div().flex_none().text_size(10.8).text_color(t.dim).child(`(${cd})`)));
         })
       );
 

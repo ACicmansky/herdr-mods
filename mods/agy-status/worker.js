@@ -48,7 +48,7 @@ export function isWorkerApp(app) {
 export const WORKER_BADGE_FALLBACK = "WORKER · reply in Firstmate";
 /** Longest task name shown inside the WORKER pill. */
 export const WORKER_BADGE_TASK_MAX = 24;
-/** Below this bar width (design px) the bar drops countdowns, working ages, and the palette hint. */
+/** Below this bar width (design px) the bar drops working ages and the palette hint. */
 export const NARROW_BAR = 1280;
 /** Whether a window-px bar width at the current zoom is below NARROW_BAR. */
 export function isNarrowBar(width, zoom = 1) {
@@ -132,15 +132,15 @@ export function workerBadgeLabel(taskName, max = WORKER_BADGE_TASK_MAX) {
 
 /**
  * What the status bar shows. When the WORKER pill displays the task name, the branch is hidden;
- * the quota countdown is hidden on worker or narrow bars, and a narrow bar (NARROW_BAR) also
- * drops working ages and the palette hint.
+ * the quota reset countdowns always show, while a narrow bar (NARROW_BAR) drops working ages
+ * and the palette hint.
  */
 export function barLayout({ narrow = false, branch = null, isWorker = false, taskName = null } = {}) {
   const workerNamesTask = Boolean(isWorker) && Boolean(workerBadgeTask(taskName));
   return {
     narrow: Boolean(narrow),
     showBranch: Boolean(branch) && !workerNamesTask,
-    showCountdown: !narrow && !isWorker,
+    showCountdown: true,
     showWorkingAge: !narrow,
     showPaletteHint: !narrow,
   };
