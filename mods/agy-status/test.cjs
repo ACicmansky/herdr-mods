@@ -803,7 +803,7 @@ async function main() {
     sharedStore["agy.usage"] = quotaFixture;
   }
 
-  // 13. No branch: the quota countdown is back; blocked agents add a jump-to-first button.
+  // 13. No branch: the quota countdown stays; blocked agents add a jump-to-first button.
   mockSpaces = [{ ...primarySpace, branch: null }];
   mockAgents = [
     primaryAgent,
@@ -922,7 +922,7 @@ async function main() {
     assert.ok(limitsTexts.some((s) => /^\(\d+h \d+m\)$/.test(s)), "narrow: the countdown stays");
     assert.ok(limitsTexts.includes("85%"), "narrow: the percentages stay");
 
-    // Back to wide, with a branch and no badge: the countdown and hint return.
+    // Back to wide, with a branch and no badge: the palette hint returns and the countdown stays.
     mockSpaces = [primarySpace];
     mockPanes = [primaryPane];
     mockFocused = { space: primarySpace.id, tab: primaryPane.tab, pane: primaryPane.pane, terminal: "wsl/t4", cwd: primaryPane.cwd };
