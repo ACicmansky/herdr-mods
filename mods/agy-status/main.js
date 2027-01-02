@@ -75,7 +75,7 @@ export default class AgyStatus extends View {
     this.loading = true;
     cx.notify();
     cx.spawn(async (cx) => {
-      // exec rejects when agy is not installed: remember that so the pill can go.
+      // exec rejects when agy is not installed (remember so the pill can go); ignore timeouts so cached quota stays.
       let r = null;
       let timedOut = false;
       try {

@@ -137,7 +137,7 @@ export function menuIcon(command, args) {
   return `mods/workspace-chrome/${name}.svg`;
 }
 
-// Whether a rule goes above an item: the close items, the bulk actions, app-wide items, the first theme.
+// Whether a rule goes above an item: close items, bulk cleanup, the first copy item, app-wide items, and the first theme.
 export function separatorBefore(item, prev) {
   if (!item || !prev) return false;
   const cmd = item[1];

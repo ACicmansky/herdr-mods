@@ -44,11 +44,11 @@ export function isWorkerApp(app) {
   return typeof app === "string" && WORKER_APP_RE.test(app.trim());
 }
 
-/** The pill's text when the task name is too long to show. */
+/** The pill's text when the task name is missing or too long to show. */
 export const WORKER_BADGE_FALLBACK = "WORKER · reply in Firstmate";
 /** Longest task name shown inside the WORKER pill. */
 export const WORKER_BADGE_TASK_MAX = 24;
-/** Below this bar width (design px) the bar drops hints and ages. */
+/** Below this bar width (design px) the bar drops countdowns, working ages, and the palette hint. */
 export const NARROW_BAR = 1280;
 /** Whether a window-px bar width at the current zoom is below NARROW_BAR. */
 export function isNarrowBar(width, zoom = 1) {
