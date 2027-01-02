@@ -467,15 +467,18 @@ async function main() {
   assert.equal(worker.isNarrowBar(1400, 0), false);
   assert.equal(worker.isNarrowBar(1200, null), true);
 
+  // The quota reset countdown always shows (wide, narrow, worker); only a narrow bar drops the
+  // working ages and the palette hint, and only a task-named WORKER pill hides the branch.
   for (const [input, expected] of [
     [{}, { narrow: false, showBranch: false, showCountdown: true, showWorkingAge: true, showPaletteHint: true }],
     [{ branch: "main" }, { narrow: false, showBranch: true, showCountdown: true, showWorkingAge: true, showPaletteHint: true }],
-    [{ isWorker: true }, { narrow: false, showBranch: false, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
-    [{ branch: "fm/fix-tests", isWorker: true, taskName: "fix-tests" }, { narrow: false, showBranch: false, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
-    [{ branch: "fm/herdr-worker-badge-and-docs", isWorker: true, taskName: "herdr-worker-badge-and-docs" }, { narrow: false, showBranch: true, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
-    [{ branch: "fm/unnamed", isWorker: true, taskName: null }, { narrow: false, showBranch: true, showCountdown: false, showWorkingAge: true, showPaletteHint: true }],
-    [{ narrow: true }, { narrow: true, showBranch: false, showCountdown: false, showWorkingAge: false, showPaletteHint: false }],
-    [{ narrow: true, branch: "main" }, { narrow: true, showBranch: true, showCountdown: false, showWorkingAge: false, showPaletteHint: false }],
+    [{ isWorker: true }, { narrow: false, showBranch: false, showCountdown: true, showWorkingAge: true, showPaletteHint: true }],
+    [{ branch: "fm/fix-tests", isWorker: true, taskName: "fix-tests" }, { narrow: false, showBranch: false, showCountdown: true, showWorkingAge: true, showPaletteHint: true }],
+    [{ branch: "fm/herdr-worker-badge-and-docs", isWorker: true, taskName: "herdr-worker-badge-and-docs" }, { narrow: false, showBranch: true, showCountdown: true, showWorkingAge: true, showPaletteHint: true }],
+    [{ branch: "fm/unnamed", isWorker: true, taskName: null }, { narrow: false, showBranch: true, showCountdown: true, showWorkingAge: true, showPaletteHint: true }],
+    [{ narrow: true }, { narrow: true, showBranch: false, showCountdown: true, showWorkingAge: false, showPaletteHint: false }],
+    [{ narrow: true, branch: "main" }, { narrow: true, showBranch: true, showCountdown: true, showWorkingAge: false, showPaletteHint: false }],
+    [{ narrow: true, branch: "fm/fix-tests", isWorker: true, taskName: "fix-tests" }, { narrow: true, showBranch: false, showCountdown: true, showWorkingAge: false, showPaletteHint: false }],
   ]) {
     assert.deepEqual(worker.barLayout(input), expected, `barLayout(${JSON.stringify(input)})`);
   }
@@ -743,9 +746,10 @@ async function main() {
 
     const limitsEl = tree.find((n) => n.elementId === "agy-limits");
     assert.ok(limitsEl, "AGY quota renders");
-    assert.equal(limitsEl.props.max_w, 320, "the quota pill is bounded");
-    assert.equal(limitsEl.props.min_w, 0, "the quota pill may shrink instead of clipping");
-    assert.ok("overflow_hidden" in limitsEl.props, "the quota pill clips overflowing bucket children");
+    assert.ok("flex_none" in limitsEl.props, "the quota pill keeps its full width");
+    assert.equal("max_w" in limitsEl.props, false, "no width cap: three buckets never clip");
+    assert.equal("min_w" in limitsEl.props, false, "the quota pill never shrinks");
+    assert.equal("overflow_hidden" in limitsEl.props, false, "the quota pill does not clip its buckets");
     assert.ok("flex_none" in limitsEl._children[0].props, "the quota icon stays fixed size");
     assert.ok(texts(limitsEl).includes("85%"));
     assert.ok(texts(limitsEl).some((s) => /^\(\d+h \d+m\)$/.test(s)), "a wide bar keeps the countdown even when a git branch is shown");
@@ -762,7 +766,44 @@ async function main() {
     assert.equal(tree.some((n) => n.elementId === "needs-jump"), false, "no blocked agents: no needs-you jump");
   }
 
-  // 13. No branch: the quota countdown is back; blocked agents add a jump-to-first button.
+  // 12b. 5h + Wk + Argon: every bucket renders its reset countdown beside its percentage, and nothing under the pill truncates.
+  {
+    sharedStore["agy.usage"] = {
+      updated_at: Date.now(),
+      groups: [
+        {
+          name: "Gemini",
+          buckets: [
+            { id: "gemini-5h", name: "5h Remaining", remaining_fraction: 1, reset_time: new Date(Date.now() + 5 * 3_600_000).toISOString() },
+            { id: "gemini-weekly", name: "Weekly Remaining", remaining_fraction: 0.75, reset_time: new Date(Date.now() + (2 * 24 + 3) * 3_600_000).toISOString() },
+          ],
+        },
+        { name: "Argon", buckets: [{ id: "argon-credit", name: "Argon Remaining", remaining_fraction: 0.9, reset_time: new Date(Date.now() + 42 * 60_000).toISOString() }] },
+      ],
+    };
+    const tree = collectNodes(statusBar.render(makeCx()));
+    const limitsEl = tree.find((n) => n.elementId === "agy-limits");
+    const shape = texts(limitsEl).map((s) => (/^\(\d+h \d+m\)$/.test(s) ? "(h m)" : /^\(\d+d \d+h\)$/.test(s) ? "(d h)" : /^\(\d+m\)$/.test(s) ? "(m)" : s));
+    assert.deepEqual(shape, ["5h:", "100%", "(h m)", "·", "Wk:", "75%", "(d h)", "·", "Argon:", "90%", "(m)"], "each bucket: label, percentage, then its reset countdown");
+    const rows = limitsEl._children.slice(1);
+    assert.equal(rows.length, 3, "one row per bucket");
+    for (const row of rows) {
+      assert.ok("flex_none" in row.props && !("min_w" in row.props), "a bucket row keeps its full width");
+      const countdown = row._children[row._children.length - 1];
+      assert.ok("flex_none" in countdown.props, "the countdown keeps its full width");
+      assert.equal("truncate" in countdown.props, false, "the countdown never truncates");
+    }
+    assert.equal(collectNodes(limitsEl).some((n) => "truncate" in n.props), false, "nothing under the quota pill truncates");
+
+    // No quota yet: the placeholder keeps the same non-clipping shape.
+    sharedStore["agy.usage"] = { updated_at: Date.now(), groups: [] };
+    const emptyEl = collectNodes(statusBar.render(makeCx())).find((n) => n.elementId === "agy-limits");
+    assert.ok(texts(emptyEl).some((s) => /^AGY/.test(s)), "the placeholder renders");
+    assert.equal(collectNodes(emptyEl).some((n) => "truncate" in n.props), false, "the placeholder does not truncate either");
+    sharedStore["agy.usage"] = quotaFixture;
+  }
+
+  // 13. No branch: the quota countdown stays; blocked agents add a jump-to-first button.
   mockSpaces = [{ ...primarySpace, branch: null }];
   mockAgents = [
     primaryAgent,
@@ -801,7 +842,7 @@ async function main() {
     );
   }
 
-  // 14. Worker pane focused: a task-named WORKER pill, no branch, no countdown, nothing that clips.
+  // 14. Worker pane focused: a task-named WORKER pill, no branch, and the countdown still shows.
   mockSpaces = [{ ...primarySpace, branch: null, active: false }, { ...shortWorkerSpace, active: true }];
   mockPanes = [primaryPane, shortWorkerPane];
   mockFocused = { space: shortWorkerSpace.id, tab: shortWorkerPane.tab, pane: shortWorkerPane.pane, terminal: "wsl/t4s", cwd: shortWorkerPane.cwd };
@@ -818,7 +859,7 @@ async function main() {
     assert.equal(tree.some((n) => n.elementId === "status-branch"), false, "the pill names the task: the branch goes");
     const limitsEl = tree.find((n) => n.elementId === "agy-limits");
     assert.ok(limitsEl && "on_click" in limitsEl.props);
-    assert.ok(!texts(limitsEl).some((s) => /^\(\d+h \d+m\)$/.test(s)), "the worker badge omits the countdown");
+    assert.ok(texts(limitsEl).some((s) => /^\(\d+h \d+m\)$/.test(s)), "a worker pane keeps the countdown");
     const paletteEl = tree.find((n) => n.elementId === "palette");
     assert.ok(paletteEl && "flex_none" in paletteEl.props);
     const root = tree[0];
@@ -836,6 +877,7 @@ async function main() {
     const branchEl = tree.find((n) => n.elementId === "status-branch");
     assert.ok(branchEl, "fallback worker pill keeps the git branch visible");
     assert.equal(branchEl.props.tooltip, workerSpace.branch);
+    assert.ok(texts(tree.find((n) => n.elementId === "agy-limits")).some((s) => /^\(\d+h \d+m\)$/.test(s)), "a long-task worker pane keeps the countdown too");
   }
 
   // 15. Narrow mode accounts for settings().zoom and updates live when zoom changes without a resize.
@@ -855,7 +897,7 @@ async function main() {
     const zoomedNarrowTree = collectNodes(statusBar.render(cx));
     assert.equal(statusBar.narrow, true);
     assert.equal(zoomedNarrowTree.some((n) => n.elementId === "palette"), false, "zoomed narrow drops palette hint");
-    assert.ok(!texts(zoomedNarrowTree.find((n) => n.elementId === "agy-limits")).some((s) => /^\(\d+h \d+m\)$/.test(s)), "zoomed narrow drops countdown");
+    assert.ok(texts(zoomedNarrowTree.find((n) => n.elementId === "agy-limits")).some((s) => /^\(\d+h \d+m\)$/.test(s)), "zoomed narrow keeps the countdown");
 
     // Zooming back to 1.0 restores wide mode on render.
     mockSettings = { zoom: 1 };
@@ -872,15 +914,15 @@ async function main() {
 
     const narrowTree = collectNodes(statusBar.render(cx));
     assert.equal(narrowTree.some((n) => n.elementId === "palette"), false, "narrow: no palette hint");
-    assert.ok(narrowTree.some((n) => n.elementId === "agy-limits"), "narrow: the quota pill stays (bounded)");
+    assert.ok(narrowTree.some((n) => n.elementId === "agy-limits"), "narrow: the quota pill stays");
     const segmentTexts = texts(narrowTree.find((n) => n.elementId === "agents"));
     assert.ok(segmentTexts.some((s) => /^· \d+ working$/.test(s)), "narrow: the working count without its age");
     assert.ok(!segmentTexts.some((s) => /\(\d+h\)/.test(s)));
     const limitsTexts = texts(narrowTree.find((n) => n.elementId === "agy-limits"));
-    assert.ok(!limitsTexts.some((s) => /^\(\d+h \d+m\)$/.test(s)), "narrow: no countdown");
+    assert.ok(limitsTexts.some((s) => /^\(\d+h \d+m\)$/.test(s)), "narrow: the countdown stays");
     assert.ok(limitsTexts.includes("85%"), "narrow: the percentages stay");
 
-    // Back to wide, with a branch and no badge: the countdown and hint return.
+    // Back to wide, with a branch and no badge: the palette hint returns and the countdown stays.
     mockSpaces = [primarySpace];
     mockPanes = [primaryPane];
     mockFocused = { space: primarySpace.id, tab: primaryPane.tab, pane: primaryPane.pane, terminal: "wsl/t4", cwd: primaryPane.cwd };
